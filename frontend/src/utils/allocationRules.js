@@ -30,6 +30,8 @@ export function checkAllocation(existingAllocations = [], proposed = {}) {
   datesToCheck.add(proposedTo.format('YYYY-MM-DD'));
 
   for (const alloc of existingAllocations) {
+    if (alloc.status === 'RELEASED') continue;
+
     const aFrom = dayjs(alloc.fromDate || alloc.from_date);
     const aTo = dayjs(alloc.toDate || alloc.to_date);
 
@@ -49,6 +51,8 @@ export function checkAllocation(existingAllocations = [], proposed = {}) {
     let currentTotal = 0;
 
     for (const alloc of existingAllocations) {
+      if (alloc.status === 'RELEASED') continue;
+
       const aFrom = dayjs(alloc.fromDate || alloc.from_date);
       const aTo = dayjs(alloc.toDate || alloc.to_date);
 

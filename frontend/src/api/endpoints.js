@@ -41,6 +41,7 @@ export const ENDPOINTS = {
   tasks: {
     detail: (id) => `/tasks/${id}`,
     update: (id) => `/tasks/${id}`,
+    delete: (id) => `/tasks/${id}`,
     subtasks: (id) => `/tasks/${id}/subtasks`,
   },
   timeEntries: {

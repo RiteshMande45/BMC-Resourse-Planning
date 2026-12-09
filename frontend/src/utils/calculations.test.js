@@ -11,6 +11,14 @@ import {
   deliveryScore,
   matchScore,
   timesheetCompliance,
+  workloadPercent,
+  actualUtilisationPercent,
+  taskCompletionPercent,
+  isOverallocated,
+  plannedHours,
+  projectUtilisationPercent,
+  totalAllocationPercent,
+  freeCapacityPercent,
 } from './calculations';
 
 describe('PRD Calculations (src/utils/calculations.js)', () => {
@@ -105,6 +113,65 @@ describe('PRD Calculations (src/utils/calculations.js)', () => {
 
   it('timesheetCompliance calculates days logged ratio', () => {
     expect(timesheetCompliance(4, 5)).toBe(0.8);
+  });
+
+  it('workloadPercent calculates remaining estimated open hours divided by available hours', () => {
+    expect(workloadPercent(30, 40)).toBe(75);
+    expect(workloadPercent(50, 40)).toBe(125);
+    expect(workloadPercent(20, 0)).toBe(0);
+  });
+
+  it('actualUtilisationPercent calculates approved timesheet hours divided by available hours', () => {
+    expect(actualUtilisationPercent(32, 40)).toBe(80);
+    expect(actualUtilisationPercent(44, 40)).toBe(110);
+    expect(actualUtilisationPercent(10, 0)).toBe(0);
+  });
+
+  it('taskCompletionPercent calculates estimated hours of done tasks over total', () => {
+    expect(taskCompletionPercent(30, 60)).toBe(50);
+    expect(taskCompletionPercent(40, 40)).toBe(100);
+    expect(taskCompletionPercent(0, 0)).toBe(0);
+  });
+
+  it('isOverallocated flags anyone above 100%', () => {
+    expect(isOverallocated(105, 80)).toBe(true);
+    expect(isOverallocated(80, 110)).toBe(true);
+    expect(isOverallocated(95, 100)).toBe(false);
+  });
+
+  it('plannedHours calculates availableHours * allocation %', () => {
+    // 40 hours available * 50% = 20 hours
+    expect(plannedHours(40, 50)).toBe(20);
+    // 32 hours available * 60% = 19.2 hours
+    expect(plannedHours(32, 60)).toBe(19.2);
+    // 0 available hours
+    expect(plannedHours(0, 50)).toBe(0);
+  });
+
+  it('projectUtilisationPercent calculates approvedHours / plannedHours * 100', () => {
+    // 20 approved hours / 20 planned hours = 100%
+    expect(projectUtilisationPercent(20, 20)).toBe(100);
+    // 15 approved hours / 20 planned hours = 75%
+    expect(projectUtilisationPercent(15, 20)).toBe(75);
+    // 25 approved hours / 20 planned hours = 125% (over-utilised)
+    expect(projectUtilisationPercent(25, 20)).toBe(125);
+    // 0 planned hours
+    expect(projectUtilisationPercent(10, 0)).toBe(0);
+  });
+
+  it('totalAllocationPercent sums active allocation percentages', () => {
+    const allocs = [
+      { projectId: 'p1', percent: 60, status: 'ACTIVE' },
+      { projectId: 'p2', percent: 40, status: 'ACTIVE' },
+      { projectId: 'p3', percent: 20, status: 'RELEASED' }, // should not be counted
+    ];
+    expect(totalAllocationPercent(allocs)).toBe(100);
+  });
+
+  it('freeCapacityPercent calculates 100 - totalAllocation clamped at 0', () => {
+    expect(freeCapacityPercent(60)).toBe(40);
+    expect(freeCapacityPercent(100)).toBe(0);
+    expect(freeCapacityPercent(120)).toBe(0);
   });
 });
 

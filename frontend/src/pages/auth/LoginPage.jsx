@@ -54,11 +54,8 @@ export function LoginPage() {
 
     try {
       const user = await login(email, password);
-      if (returnTo && !returnTo.includes('/login') && !returnTo.includes('/403')) {
-        navigate(decodeURIComponent(returnTo));
-      } else {
-        navigate(ROLE_HOME[user.role] || '/');
-      }
+      // Directly go to user's role dashboard upon logging in with their own credentials
+      navigate(ROLE_HOME[user.role] || '/');
     } catch (err) {
       if (err.code === 'USER_INACTIVE') {
         setError('Your account is inactive. Contact HR or the Owner.');
@@ -74,9 +71,9 @@ export function LoginPage() {
     }
   };
 
-  const handleFillDemo = (demoEmail) => {
-    setEmail(demoEmail);
-    setPassword(MOCK_PASSWORD);
+  const handleFillDemo = (userObj) => {
+    setEmail(userObj.email);
+    setPassword(userObj.password || MOCK_PASSWORD);
     setError(null);
   };
 
@@ -238,25 +235,27 @@ export function LoginPage() {
             >
               <AccordionSummary expandIcon={<ExpandMoreIcon />}>
                 <Typography variant="caption" fontWeight={700} color="primary">
-                  DEMO ACCOUNTS (CLICK TO AUTO-FILL)
+                  ROLE CREDENTIALS (CLICK TO AUTO-FILL & LOGIN)
                 </Typography>
               </AccordionSummary>
               <AccordionDetails sx={{ pt: 0 }}>
                 <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
-                  Mock password for all: <strong>{MOCK_PASSWORD}</strong>
+                  Each role has its own distinct credentials and lands directly on its designated dashboard:
                 </Typography>
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                   {MOCK_USERS.filter((u) => u.email !== 'inactive@test.com').map((u) => (
                     <Box
                       key={u.email}
-                      onClick={() => handleFillDemo(u.email)}
+                      onClick={() => handleFillDemo(u)}
                       sx={{
-                        p: 1,
+                        p: 1.25,
                         borderRadius: 1.5,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         cursor: 'pointer',
+                        border: 1,
+                        borderColor: email === u.email ? 'primary.main' : 'divider',
                         backgroundColor:
                           email === u.email
                             ? isDark
@@ -273,14 +272,19 @@ export function LoginPage() {
                       }}
                     >
                       <Box>
-                        <Typography variant="body2" fontWeight={600}>
-                          {u.name}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          {u.email}
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                          <Typography variant="body2" fontWeight={700}>
+                            {u.name}
+                          </Typography>
+                          <Chip label={ROLE_LABELS[u.role] || u.role} size="small" color="primary" variant="outlined" sx={{ height: 20, fontSize: '0.6875rem' }} />
+                        </Box>
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          Email: <strong>{u.email}</strong> · Password: <strong>{u.password}</strong>
                         </Typography>
                       </Box>
-                      <Chip label={ROLE_LABELS[u.role] || u.role} size="small" variant="outlined" />
+                      <Typography variant="caption" color="primary" fontWeight={600}>
+                        {ROLE_HOME[u.role]} →
+                      </Typography>
                     </Box>
                   ))}
                 </Box>

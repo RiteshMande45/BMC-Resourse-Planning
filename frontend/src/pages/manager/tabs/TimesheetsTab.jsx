@@ -1,20 +1,96 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
+import TextField from '@mui/material/TextField';
+import MenuItem from '@mui/material/MenuItem';
+import dayjs from 'dayjs';
 import { SectionCard } from '../../../components/common/SectionCard';
 import { DataTable } from '../../../components/common/DataTable';
 import { StatusChip } from '../../../components/common/StatusChip';
 import { NoteDialog } from '../../../components/common/NoteDialog';
 import { formatDate } from '../../../utils/dates';
+import { formatClockHours } from '../../../utils/timesheetAutoFill';
 import { approveTimesheet, returnTimesheet } from '../../../api/services/timesheetService';
 import { useNotification } from '../../../context/NotificationContext';
 
-export function TimesheetsTab({ weeks = [], loading = false, onRefresh }) {
+export function TimesheetsTab({ weeks = [], timeEntries = [], loading = false, onRefresh }) {
   const { showNotification } = useNotification();
   const [returnDialogOpen, setReturnDialogOpen] = useState(false);
-  const [selectedWeek, setSelectedWeek] = useState(null);
+  const [selectedWeekRow, setSelectedWeekRow] = useState(null);
+  const [selectedMonth, setSelectedMonth] = useState('all');
+  const [selectedWeekStart, setSelectedWeekStart] = useState('all');
+
+  // Combine submitted weeks with calculated hours from employee work entries
+  const calculatedRows = useMemo(() => {
+    return (weeks || []).map((w) => {
+      const start = dayjs(w.weekStart);
+      const end = start.add(6, 'day');
+      const entriesInWeek = (timeEntries || []).filter((e) => {
+        if (w.employeeId && e.employeeId && e.employeeId !== w.employeeId) return false;
+        const d = dayjs(e.workDate);
+        return !d.isBefore(start, 'day') && !d.isAfter(end, 'day');
+      });
+      const workedFromEntries = entriesInWeek.reduce((sum, e) => sum + Number(e.hours || 0), 0);
+      const hoursWorked =
+        workedFromEntries > 0
+          ? Math.max(Number(w.hoursLogged || 0), workedFromEntries)
+          : Number(w.hoursLogged || 0);
+
+      return {
+        ...w,
+        hoursWorked,
+        monthKey: start.isValid() ? start.format('YYYY-MM') : 'other',
+        monthLabel: start.isValid() ? start.format('MMM YYYY') : 'Other',
+        weekRangeLabel: start.isValid()
+          ? `${start.format('D MMM')} – ${end.format('D MMM YYYY')}`
+          : w.weekStart,
+      };
+    });
+  }, [weeks, timeEntries]);
+
+  // Month options derived from employee work weeks
+  const monthOptions = useMemo(() => {
+    const map = new Map();
+    calculatedRows.forEach((r) => {
+      if (!map.has(r.monthKey)) {
+        map.set(r.monthKey, r.monthLabel);
+      }
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([key, label]) => ({ key, label }));
+  }, [calculatedRows]);
+
+  // Week options scoped to the selected month
+  const weekOptions = useMemo(() => {
+    const rowsInMonth =
+      selectedMonth === 'all'
+        ? calculatedRows
+        : calculatedRows.filter((r) => r.monthKey === selectedMonth);
+    const map = new Map();
+    rowsInMonth.forEach((r) => {
+      if (!map.has(r.weekStart)) {
+        map.set(r.weekStart, r.weekRangeLabel);
+      }
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([weekStart, label]) => ({ weekStart, label }));
+  }, [calculatedRows, selectedMonth]);
+
+  const filteredRows = useMemo(() => {
+    return calculatedRows.filter((r) => {
+      if (selectedMonth !== 'all' && r.monthKey !== selectedMonth) return false;
+      if (selectedWeekStart !== 'all' && r.weekStart !== selectedWeekStart) return false;
+      return true;
+    });
+  }, [calculatedRows, selectedMonth, selectedWeekStart]);
+
+  const handleMonthChange = (nextMonth) => {
+    setSelectedMonth(nextMonth);
+    setSelectedWeekStart('all');
+  };
 
   const handleApprove = async (weekId) => {
     try {
@@ -27,14 +103,14 @@ export function TimesheetsTab({ weeks = [], loading = false, onRefresh }) {
   };
 
   const handleOpenReturn = (week) => {
-    setSelectedWeek(week);
+    setSelectedWeekRow(week);
     setReturnDialogOpen(true);
   };
 
   const handleConfirmReturn = async (note) => {
-    if (!selectedWeek) return;
+    if (!selectedWeekRow) return;
     try {
-      await returnTimesheet(selectedWeek.id, note);
+      await returnTimesheet(selectedWeekRow.id, note);
       showNotification('Timesheet returned to employee with note', 'warning');
       onRefresh && onRefresh();
     } catch (err) {
@@ -56,27 +132,17 @@ export function TimesheetsTab({ weeks = [], loading = false, onRefresh }) {
     {
       field: 'weekStart',
       headerName: 'Week Commencing',
-      minWidth: 140,
-      renderCell: (row) => formatDate(row.weekStart),
+      minWidth: 160,
+      renderCell: (row) => row.weekRangeLabel || formatDate(row.weekStart),
     },
     {
-      field: 'hours',
-      headerName: 'Hours / Capacity',
-      minWidth: 160,
+      field: 'hoursWorked',
+      headerName: 'Hours',
+      minWidth: 120,
       renderCell: (row) => (
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Typography variant="body2" fontWeight={600}>
-            {row.hoursLogged}h / {row.weeklyCapacity}h
-          </Typography>
-          {row.isOverCapacity && (
-            <Chip
-              label="> 110% Capacity"
-              size="small"
-              color="warning"
-              sx={{ height: 20, fontSize: '0.6875rem', fontWeight: 700 }}
-            />
-          )}
-        </Box>
+        <Typography variant="body2" fontWeight={700}>
+          {formatClockHours(row.hoursWorked)} hrs
+        </Typography>
       ),
     },
     {
@@ -120,25 +186,59 @@ export function TimesheetsTab({ weeks = [], loading = false, onRefresh }) {
   return (
     <SectionCard
       title="Timesheet Approvals"
-      subtitle="Verify weekly logged time against capacity. Submissions exceeding 110% of standard capacity are flagged."
+      subtitle="Hours calculated from employee task logs & weekly submissions. Filter by month and week."
       noPadding
       actions={
-        <Button
-          variant="outlined"
-          size="small"
-          onClick={() => showNotification('Reminders sent to all pending employees', 'info')}
-        >
-          Send Reminder
-        </Button>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.25 }}>
+          <TextField
+            select
+            size="small"
+            label="Month"
+            value={selectedMonth}
+            onChange={(e) => handleMonthChange(e.target.value)}
+            sx={{ minWidth: 145 }}
+          >
+            <MenuItem value="all">All Months</MenuItem>
+            {monthOptions.map((m) => (
+              <MenuItem key={m.key} value={m.key}>
+                {m.label}
+              </MenuItem>
+            ))}
+          </TextField>
+
+          <TextField
+            select
+            size="small"
+            label="Week"
+            value={selectedWeekStart}
+            onChange={(e) => setSelectedWeekStart(e.target.value)}
+            sx={{ minWidth: 195 }}
+          >
+            <MenuItem value="all">All Weeks</MenuItem>
+            {weekOptions.map((w) => (
+              <MenuItem key={w.weekStart} value={w.weekStart}>
+                {w.label}
+              </MenuItem>
+            ))}
+          </TextField>
+
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() => showNotification('Reminders sent to all pending employees', 'info')}
+          >
+            Send Reminder
+          </Button>
+        </Box>
       }
     >
-      <DataTable columns={columns} rows={weeks} loading={loading} />
+      <DataTable columns={columns} rows={filteredRows} loading={loading} />
 
       {/* Return Timesheet Dialog with mandatory note */}
       <NoteDialog
         open={returnDialogOpen}
         title="Return Timesheet for Correction"
-        prompt={`Specify what needs correction in ${selectedWeek?.employeeName}'s timesheet for week ${formatDate(selectedWeek?.weekStart)}:`}
+        prompt={`Specify what needs correction in ${selectedWeekRow?.employeeName}'s timesheet for week ${formatDate(selectedWeekRow?.weekStart)}:`}
         placeholder="e.g. Hours on task #3 exceed allocated scope without explanation..."
         minLength={5}
         confirmLabel="Return Timesheet"

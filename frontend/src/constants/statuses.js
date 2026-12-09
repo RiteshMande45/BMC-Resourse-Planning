@@ -22,6 +22,7 @@ export const TIMESHEET_STATUS = {
 };
 
 export const RESOURCE_REQUEST_STATUS = {
+  SENT_TO_HR: 'sent_to_hr',
   SENT_TO_OWNER: 'sent_to_owner',
   FORWARDED_TO_HR: 'forwarded_to_hr',
   RETURNED_TO_MANAGER: 'returned_to_manager',
@@ -64,6 +65,7 @@ export const DOCUMENT_TYPE = {
 
 export const LEAVE_STATUS = {
   APPLIED: 'applied',
+  PENDING_OWNER: 'pending_owner',
   APPROVED: 'approved',
   REJECTED: 'rejected',
   CANCELLED: 'cancelled',
@@ -115,8 +117,9 @@ export const STATUS_CONFIG = {
   [TIMESHEET_STATUS.RETURNED]: { label: 'Returned', tone: 'danger' },
 
   // Resource Requests
-  [RESOURCE_REQUEST_STATUS.SENT_TO_OWNER]: { label: 'Sent to Owner', tone: 'warning' },
-  [RESOURCE_REQUEST_STATUS.FORWARDED_TO_HR]: { label: 'Forwarded to HR', tone: 'warning' },
+  [RESOURCE_REQUEST_STATUS.SENT_TO_HR]: { label: 'Sent to HR', tone: 'warning' },
+  [RESOURCE_REQUEST_STATUS.SENT_TO_OWNER]: { label: 'Sent to Owner (by HR)', tone: 'warning' },
+  [RESOURCE_REQUEST_STATUS.FORWARDED_TO_HR]: { label: 'Approved by Owner', tone: 'success' },
   [RESOURCE_REQUEST_STATUS.RETURNED_TO_MANAGER]: { label: 'Returned to Manager', tone: 'danger' },
   [RESOURCE_REQUEST_STATUS.HR_WORKING]: { label: 'HR Working on It', tone: 'neutral' },
   [RESOURCE_REQUEST_STATUS.FULFILLED]: { label: 'Fulfilled', tone: 'success' },
@@ -134,6 +137,7 @@ export const STATUS_CONFIG = {
 
   // Leaves
   [LEAVE_STATUS.APPLIED]: { label: 'Applied', tone: 'warning' },
+  [LEAVE_STATUS.PENDING_OWNER]: { label: 'Pending Owner Approval', tone: 'warning' },
   [LEAVE_STATUS.APPROVED]: { label: 'Approved', tone: 'success' },
   [LEAVE_STATUS.REJECTED]: { label: 'Rejected', tone: 'danger' },
   [LEAVE_STATUS.CANCELLED]: { label: 'Cancelled', tone: 'neutral' },

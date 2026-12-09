@@ -3,7 +3,16 @@ import { ENDPOINTS } from '../endpoints';
 import { mockDelay } from '../../mocks';
 import { MOCK_EMPLOYEES } from '../../mocks/employees';
 import { MOCK_LEAVES, MOCK_LEAVE_SUMMARY } from '../../mocks/leaves';
-import { CERTIFICATE_STATUS } from '../../constants/statuses';
+import { MOCK_TASKS } from '../../mocks/tasks';
+import { CERTIFICATE_STATUS, LEAVE_STATUS } from '../../constants/statuses';
+import dayjs from 'dayjs';
+import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
+import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
+
+dayjs.extend(isSameOrAfter);
+dayjs.extend(isSameOrBefore);
+
+const LEAVES_STORAGE_KEY = 'bmc_leaves_v1';
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 
@@ -69,9 +78,41 @@ export async function sendSkillsFormReminder(employeeIds = []) {
 
 export async function getCertificates() {
   if (USE_MOCK) {
-    return mockDelay(inMemoryCertificates);
+    return mockDelay([...inMemoryCertificates]);
   }
   const { data } = await axiosClient.get(ENDPOINTS.certificates.list);
+  return data;
+}
+
+export async function submitCertificate({
+  employeeId = 'emp-4',
+  employeeName = 'Test Employee',
+  skillName = 'Python',
+  title,
+  fileName = '',
+  fileUrl = '#',
+  mimeType = '',
+}) {
+  if (!title || !title.trim()) {
+    throw new Error('Certificate title is required.');
+  }
+  const newCert = {
+    id: `cert-${Date.now()}`,
+    employeeId,
+    employeeName,
+    skillName,
+    title: title.trim(),
+    fileName: fileName || `${title.trim()}.pdf`,
+    fileUrl: fileUrl || '#',
+    mimeType,
+    status: CERTIFICATE_STATUS.SELF_REPORTED,
+    submittedAt: new Date().toISOString().slice(0, 10),
+  };
+  if (USE_MOCK) {
+    inMemoryCertificates = [newCert, ...inMemoryCertificates];
+    return mockDelay(newCert, 200);
+  }
+  const { data } = await axiosClient.post(ENDPOINTS.certificates.list, newCert);
   return data;
 }
 
@@ -104,14 +145,194 @@ export async function rejectCertificate(id, reason) {
   return data;
 }
 
+function readStoredLeaves() {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(LEAVES_STORAGE_KEY) : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [...MOCK_LEAVES];
+}
+
+function writeStoredLeaves(leaves) {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(LEAVES_STORAGE_KEY, JSON.stringify(leaves));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function getLeaves() {
   if (USE_MOCK) {
+    const leaves = readStoredLeaves();
+    const approvedDaysEmp4 = leaves
+      .filter((l) => l.employeeId === 'emp-4' && l.status === LEAVE_STATUS.APPROVED)
+      .reduce((sum, l) => sum + Number(l.days || 0), 0);
+    const balance = Math.max(0, 16 - approvedDaysEmp4);
     return mockDelay({
-      leaves: MOCK_LEAVES,
-      summary: MOCK_LEAVE_SUMMARY,
+      leaves,
+      summary: {
+        ...MOCK_LEAVE_SUMMARY,
+        balance,
+      },
     });
   }
   const { data } = await axiosClient.get(ENDPOINTS.leaves.list);
+  return data;
+}
+
+export async function applyLeave({
+  employeeId = 'emp-4',
+  employeeName = 'Test Employee',
+  type = 'Casual Leave',
+  fromDate,
+  toDate,
+  halfDay = false,
+  reason = '',
+}) {
+  if (!fromDate || !toDate) {
+    throw new Error('Start date and end date are required.');
+  }
+  const start = dayjs(fromDate);
+  const end = dayjs(toDate);
+  if (!start.isValid() || !end.isValid() || end.isBefore(start, 'day')) {
+    throw new Error('End date must be on or after the start date.');
+  }
+
+  const days = halfDay ? 0.5 : end.diff(start, 'day') + 1;
+
+  // Detect schedule clash against committed project task due dates
+  const clashingTask = (MOCK_TASKS || []).find((t) => {
+    if ((t.assigneeId || t.assignee_id) !== employeeId) return false;
+    if (!t.dueDate || t.status === 'done') return false;
+    const due = dayjs(t.dueDate);
+    return due.isSameOrAfter(start, 'day') && due.isSameOrBefore(end, 'day');
+  });
+
+  const newLeave = {
+    id: `lev-${Date.now()}`,
+    employeeId,
+    employeeName,
+    type,
+    fromDate,
+    toDate,
+    days,
+    halfDay: Boolean(halfDay),
+    reason: reason.trim() || `${type} request`,
+    status: LEAVE_STATUS.APPLIED,
+    syncedAt: 'Submitted in App (Pending HR)',
+    clashTaskTitle: clashingTask?.title || null,
+    clashTaskDue: clashingTask?.dueDate || null,
+  };
+
+  if (USE_MOCK) {
+    const current = readStoredLeaves();
+    writeStoredLeaves([newLeave, ...current]);
+    return mockDelay(newLeave, 200);
+  }
+  const { data } = await axiosClient.post(ENDPOINTS.leaves.list, newLeave);
+  return data;
+}
+
+export async function approveLeave(id) {
+  if (USE_MOCK) {
+    const current = readStoredLeaves();
+    const updated = current.map((l) =>
+      l.id === id
+        ? {
+            ...l,
+            status: LEAVE_STATUS.PENDING_OWNER,
+            hrApprovedAt: new Date().toISOString().slice(0, 10),
+            syncedAt: 'HR Approved · Pending Owner Approval',
+          }
+        : l
+    );
+    writeStoredLeaves(updated);
+    return mockDelay(updated.find((l) => l.id === id), 200);
+  }
+  const { data } = await axiosClient.post(`${ENDPOINTS.leaves.list}/${id}/approve`);
+  return data;
+}
+
+export async function ownerApproveLeave(id) {
+  if (USE_MOCK) {
+    const current = readStoredLeaves();
+    const updated = current.map((l) =>
+      l.id === id
+        ? {
+            ...l,
+            status: LEAVE_STATUS.APPROVED,
+            approvedAt: new Date().toISOString().slice(0, 10),
+            syncedAt: 'Owner Approved & Synced',
+          }
+        : l
+    );
+    writeStoredLeaves(updated);
+    return mockDelay(updated.find((l) => l.id === id), 200);
+  }
+  const { data } = await axiosClient.post(`${ENDPOINTS.leaves.list}/${id}/owner-approve`);
+  return data;
+}
+
+export async function ownerRejectLeave(id, reason) {
+  if (!reason || reason.trim().length < 5) {
+    throw new Error('Please provide a rejection reason (at least 5 characters).');
+  }
+  if (USE_MOCK) {
+    const current = readStoredLeaves();
+    const updated = current.map((l) =>
+      l.id === id
+        ? {
+            ...l,
+            status: LEAVE_STATUS.REJECTED,
+            rejectionReason: reason.trim(),
+            syncedAt: 'Rejected by Owner',
+          }
+        : l
+    );
+    writeStoredLeaves(updated);
+    return mockDelay(updated.find((l) => l.id === id), 200);
+  }
+  const { data } = await axiosClient.post(`${ENDPOINTS.leaves.list}/${id}/owner-reject`, { reason });
+  return data;
+}
+
+export async function rejectLeave(id, reason) {
+  if (!reason || reason.trim().length < 5) {
+    throw new Error('Please provide a rejection reason (at least 5 characters).');
+  }
+  if (USE_MOCK) {
+    const current = readStoredLeaves();
+    const updated = current.map((l) =>
+      l.id === id
+        ? { ...l, status: LEAVE_STATUS.REJECTED, rejectionReason: reason.trim() }
+        : l
+    );
+    writeStoredLeaves(updated);
+    return mockDelay(updated.find((l) => l.id === id), 200);
+  }
+  const { data } = await axiosClient.post(`${ENDPOINTS.leaves.list}/${id}/reject`, { reason });
+  return data;
+}
+
+export async function cancelLeave(id) {
+  if (USE_MOCK) {
+    const current = readStoredLeaves();
+    const updated = current.map((l) =>
+      l.id === id && l.status === LEAVE_STATUS.APPLIED
+        ? { ...l, status: LEAVE_STATUS.CANCELLED }
+        : l
+    );
+    writeStoredLeaves(updated);
+    return mockDelay(updated.find((l) => l.id === id), 200);
+  }
+  const { data } = await axiosClient.post(`${ENDPOINTS.leaves.list}/${id}/cancel`);
   return data;
 }
 

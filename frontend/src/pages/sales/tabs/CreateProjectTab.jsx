@@ -9,10 +9,28 @@ import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { SectionCard } from '../../../components/common/SectionCard';
+import { DocumentPreviewModal } from '../../../components/common/DocumentPreviewModal';
 import { createProject } from '../../../api/services/projectService';
 import { useNotification } from '../../../context/NotificationContext';
 import { MOCK_SKILLS } from '../../../mocks/skills';
+
+const PROJECT_DOMAINS = [
+  'Workload Automation',
+  'Finance & Banking',
+  'Healthcare & Life Sciences',
+  'E-Commerce & Retail',
+  'Cloud & DevOps',
+  'AI & Machine Learning',
+  'Cybersecurity',
+  'Enterprise IT / ITSM',
+  'Manufacturing & Supply Chain',
+  'Telecommunications',
+  'Education & EdTech',
+  'Gaming & Media',
+  'Other',
+];
 
 export function CreateProjectTab({ clients = [], onSuccess }) {
   const { showNotification } = useNotification();
@@ -21,6 +39,7 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
     name: '',
     clientName: 'BMC Software',
     domain: 'Workload Automation',
+    customDomain: '',
     startDate: '2026-12-01',
     dueDate: '2027-11-30',
     budget: '',
@@ -35,7 +54,7 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
   ]);
 
   const [docType, setDocType] = useState('PRD');
-  const [techInput, setTechInput] = useState('');
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   const managers = [
     { id: 'emp-mgr-1', name: 'Durgadas Barhate' },
@@ -58,26 +77,52 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
   };
 
   const handleAddDocument = (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (file) {
-      setDocuments([...documents, { id: String(Date.now()), name: file.name, type: docType }]);
+      const objectUrl = URL.createObjectURL(file);
+      setDocuments([
+        ...documents,
+        {
+          id: String(Date.now()),
+          name: file.name,
+          type: docType,
+          url: objectUrl,
+          mimeType: file.type,
+          size: file.size,
+        },
+      ]);
+      e.target.value = '';
     }
   };
 
   const handleRemoveDocument = (id) => {
+    const target = documents.find((d) => d.id === id);
+    if (target?.url && target.url.startsWith('blob:')) {
+      URL.revokeObjectURL(target.url);
+    }
     setDocuments(documents.filter((d) => d.id !== id));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (new Date(form.dueDate) < new Date(form.startDate)) {
-      showNotification('Due date must be greater than or equal to start date.', 'error');
+    if (!form.startDate || !form.dueDate) {
+      showNotification('Start date and end date are mandatory.', 'error');
       return;
     }
+    if (new Date(form.dueDate) < new Date(form.startDate)) {
+      showNotification('End date must be on or after the start date.', 'error');
+      return;
+    }
+
+    const resolvedDomain =
+      form.domain === 'Other' && form.customDomain.trim()
+        ? form.customDomain.trim()
+        : form.domain;
 
     try {
       await createProject({
         ...form,
+        domain: resolvedDomain,
         budget: Number(form.budget),
         documents,
       });
@@ -90,7 +135,7 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
 
   return (
     <SectionCard
-      title="Create Won Project (SA-1, SA-2, SA-3)"
+      title="Create New Project"
       subtitle="Register a new contract, set deadlines, upload PRD/SOW documents, and assign the project manager."
     >
       <Box component="form" onSubmit={handleSubmit}>
@@ -123,7 +168,37 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
             </TextField>
           </Grid>
 
-          <Grid item xs={12} sm={6}>
+          <Grid item xs={12} sm={4}>
+            <TextField
+              select
+              label="Domain"
+              required
+              fullWidth
+              value={form.domain}
+              onChange={(e) => setForm({ ...form, domain: e.target.value })}
+            >
+              {PROJECT_DOMAINS.map((dom) => (
+                <MenuItem key={dom} value={dom}>
+                  {dom}
+                </MenuItem>
+              ))}
+            </TextField>
+          </Grid>
+
+          {form.domain === 'Other' && (
+            <Grid item xs={12} sm={12}>
+              <TextField
+                label="Specify Custom Domain"
+                required
+                fullWidth
+                value={form.customDomain}
+                onChange={(e) => setForm({ ...form, customDomain: e.target.value })}
+                placeholder="e.g. Logistics, Energy & Utilities"
+              />
+            </Grid>
+          )}
+
+          <Grid item xs={12} sm={4}>
             <TextField
               label="Start Date"
               type="date"
@@ -135,9 +210,9 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
             />
           </Grid>
 
-          <Grid item xs={12} sm={6}>
+          <Grid item xs={12} sm={4}>
             <TextField
-              label="Due Date (≥ Start Date)"
+              label="End Date (≥ Start Date)"
               type="date"
               required
               fullWidth
@@ -252,15 +327,34 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
+                      gap: 1,
                     }}
                   >
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
                       <Chip label={doc.type} size="small" />
-                      <Typography variant="body2">{doc.name}</Typography>
+                      <Typography variant="body2" noWrap>
+                        {doc.name}
+                      </Typography>
                     </Box>
-                    <IconButton size="small" onClick={() => handleRemoveDocument(doc.id)} color="error">
-                      <DeleteOutlineIcon fontSize="small" />
-                    </IconButton>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexShrink: 0 }}>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        startIcon={<VisibilityOutlinedIcon fontSize="small" />}
+                        onClick={() => setPreviewDoc(doc)}
+                        sx={{ fontSize: '0.75rem', py: 0.35, px: 1.25 }}
+                      >
+                        View
+                      </Button>
+                      <IconButton
+                        size="small"
+                        onClick={() => handleRemoveDocument(doc.id)}
+                        color="error"
+                        aria-label={`Remove ${doc.name}`}
+                      >
+                        <DeleteOutlineIcon fontSize="small" />
+                      </IconButton>
+                    </Box>
                   </Box>
                 ))}
               </Box>
@@ -274,6 +368,12 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
           </Button>
         </Box>
       </Box>
+
+      <DocumentPreviewModal
+        open={Boolean(previewDoc)}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </SectionCard>
   );
 }

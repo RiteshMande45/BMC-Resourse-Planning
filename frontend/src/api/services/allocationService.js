@@ -21,6 +21,7 @@ export function normalizeAllocation(raw) {
     fromDate: raw.from_date || raw.fromDate,
     toDate: raw.to_date || raw.toDate,
     kind: raw.kind || 'planned',
+    status: raw.status || 'ACTIVE',
     managerName: raw.manager_name || raw.managerName || 'Manager',
   };
 }
@@ -68,6 +69,7 @@ export async function createAllocation(proposed) {
       fromDate: proposed.fromDate,
       toDate: proposed.toDate,
       kind: proposed.kind || 'planned',
+      status: 'ACTIVE',
       managerName: proposed.managerName || 'Durgadas Barhate',
     };
 

@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import AppBar from '@mui/material/AppBar';
 import Toolbar from '@mui/material/Toolbar';
 import IconButton from '@mui/material/IconButton';
@@ -16,18 +17,26 @@ import ListItemText from '@mui/material/ListItemText';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
+import InputBase from '@mui/material/InputBase';
 import MenuIcon from '@mui/icons-material/Menu';
+import SearchIcon from '@mui/icons-material/Search';
 import NotificationsNoneOutlinedIcon from '@mui/icons-material/NotificationsNoneOutlined';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import LogoutOutlinedIcon from '@mui/icons-material/LogoutOutlined';
+import PersonOutlineOutlinedIcon from '@mui/icons-material/PersonOutlineOutlined';
+import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
+import PersonAddAltOutlinedIcon from '@mui/icons-material/PersonAddAltOutlined';
 import { useTheme } from '@mui/material/styles';
 import { useColorMode } from '../../theme/ColorModeContext';
 import { useAuth } from '../../hooks/useAuth';
 import { useNotification } from '../../context/NotificationContext';
-import { ROLE_LABELS } from '../../constants/roles';
+import { ROLE_LABELS, ROLES } from '../../constants/roles';
 import { THEME_COLORS } from '../../theme/theme';
 import { ElliotIcon } from '../common/ElliotLogo';
+import { ProfileDialog } from '../common/ProfileDialog';
+import { TaskStatusSettingsDialog } from '../common/TaskStatusSettingsDialog';
+import { RecruitUserDialog } from '../common/RecruitUserDialog';
 
 export function TopBar({ onMobileToggle }) {
   const theme = useTheme();
@@ -35,10 +44,50 @@ export function TopBar({ onMobileToggle }) {
   const { toggleColorMode } = useColorMode();
   const { user, logout } = useAuth();
   const { notifications, unreadCount, markAllRead } = useNotification();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const searchInputRef = useRef(null);
 
   const [userMenuAnchor, setUserMenuAnchor] = useState(null);
   const [notifAnchor, setNotifAnchor] = useState(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [recruitOpen, setRecruitOpen] = useState(false);
   const [backendStatus, setBackendStatus] = useState('checking'); // 'connected' | 'offline' | 'checking'
+  const [globalSearch, setGlobalSearch] = useState(() => {
+    return new URLSearchParams(location.search).get('q') || '';
+  });
+
+  // Keyboard shortcut Ctrl+K / Cmd+K focuses global search
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Keep search value synced with URL query param
+  useEffect(() => {
+    const q = new URLSearchParams(location.search).get('q') || '';
+    setGlobalSearch(q);
+  }, [location.search]);
+
+  const handleGlobalSearchChange = (e) => {
+    const val = e.target.value;
+    setGlobalSearch(val);
+    const params = new URLSearchParams(location.search);
+    if (val.trim()) {
+      params.set('q', val);
+    } else {
+      params.delete('q');
+    }
+    const qs = params.toString();
+    navigate(`${location.pathname}${qs ? `?${qs}` : ''}`, { replace: true });
+  };
 
   // Probe backend health status on mount
   useEffect(() => {
@@ -85,9 +134,9 @@ export function TopBar({ onMobileToggle }) {
         borderBottom: `1px solid ${theme.palette.divider}`,
       }}
     >
-      <Toolbar sx={{ justifyContent: 'space-between', px: { xs: 2, md: 4 }, minHeight: 64 }}>
-        {/* Left: Mobile hamburger, Elliot Logo & Connection Indicator */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+      <Toolbar sx={{ justifyContent: 'space-between', px: { xs: 2, md: 4 }, minHeight: 64, gap: 2 }}>
+        {/* Left: Mobile hamburger, Elliot Logo & Global Search */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flex: 1, maxWidth: 480 }}>
           <IconButton
             color="inherit"
             aria-label="open drawer"
@@ -102,49 +151,84 @@ export function TopBar({ onMobileToggle }) {
             <ElliotIcon size={28} />
           </Box>
 
-          {/* Backend Connection Status Badge */}
+          {/* Global Search Input (matches target design) */}
+          <Box
+            sx={{
+              display: { xs: 'none', sm: 'flex' },
+              alignItems: 'center',
+              flex: 1,
+              maxWidth: 340,
+              px: 1.5,
+              py: 0.5,
+              borderRadius: 2,
+              border: `1px solid ${theme.palette.divider}`,
+              backgroundColor: isDark ? 'rgba(255,255,255,0.03)' : '#F9FAFB',
+              '&:focus-within': {
+                borderColor: THEME_COLORS.primary,
+                backgroundColor: theme.palette.background.paper,
+              },
+            }}
+          >
+            <SearchIcon sx={{ fontSize: 18, color: 'text.secondary', mr: 1 }} />
+            <InputBase
+              inputRef={searchInputRef}
+              value={globalSearch}
+              onChange={handleGlobalSearchChange}
+              placeholder="Search projects, clients..."
+              inputProps={{ 'aria-label': 'search projects and clients' }}
+              sx={{ flex: 1, fontSize: '0.84rem', color: 'text.primary' }}
+            />
+            <Chip
+              label="Ctrl+K"
+              size="small"
+              sx={{
+                height: 20,
+                fontSize: '0.6875rem',
+                fontWeight: 600,
+                borderRadius: 1,
+                backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : '#E5E7EB',
+                color: 'text.secondary',
+              }}
+            />
+          </Box>
+        </Box>
+
+        {/* Right tools: API Status dot, Theme toggle, Notifications, Profile */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+          {/* Compact API status indicator */}
           <Tooltip
             title={
               backendStatus === 'connected'
                 ? 'Backend API (port 8000) is running and healthy'
-                : 'Backend API is currently offline. Operating on high-fidelity mock layer'
+                : 'Backend API is currently offline. Operating on mock layer'
             }
           >
-            <Chip
-              size="small"
-              label={
-                backendStatus === 'connected'
-                  ? 'API: Connected (8000)'
-                  : 'API: Mock Mode'
-              }
+            <Box
               sx={{
-                fontSize: '0.75rem',
+                display: { xs: 'none', lg: 'flex' },
+                alignItems: 'center',
+                gap: 0.75,
+                px: 1.25,
+                py: 0.4,
+                borderRadius: 5,
+                backgroundColor: isDark ? 'rgba(255,255,255,0.04)' : '#F3F4F6',
+                fontSize: '0.72rem',
                 fontWeight: 600,
-                height: 24,
-                backgroundColor:
-                  backendStatus === 'connected'
-                    ? isDark
-                      ? 'rgba(34, 197, 94, 0.2)'
-                      : '#DCFCE7'
-                    : isDark
-                    ? 'rgba(245, 158, 11, 0.2)'
-                    : '#FEF3C7',
-                color:
-                  backendStatus === 'connected'
-                    ? isDark
-                      ? '#86EFAC'
-                      : '#166534'
-                    : isDark
-                    ? '#FDE047'
-                    : '#92400E',
-                border: 'none',
+                color: 'text.secondary',
               }}
-            />
+            >
+              <Box
+                sx={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  backgroundColor: backendStatus === 'connected' ? '#22C55E' : '#F59E0B',
+                }}
+              />
+              {backendStatus === 'connected' ? 'Connected' : 'Mock Mode'}
+            </Box>
           </Tooltip>
-        </Box>
 
-        {/* Right tools: Theme toggle, Notifications, Profile */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
           {/* Theme Mode Toggle */}
           <Tooltip title={`Switch to ${isDark ? 'light' : 'dark'} mode`}>
             <IconButton onClick={toggleColorMode} color="inherit" size="small">
@@ -218,6 +302,8 @@ export function TopBar({ onMobileToggle }) {
             }}
           >
             <Avatar
+              src={user?.avatarUrl || undefined}
+              alt={user?.name || 'User'}
               sx={{
                 width: 34,
                 height: 34,
@@ -233,7 +319,7 @@ export function TopBar({ onMobileToggle }) {
                 {user?.name || 'User'}
               </Typography>
               <Typography variant="caption" color="text.secondary">
-                {ROLE_LABELS[user?.role] || user?.role || ''}
+                {user?.designation || ROLE_LABELS[user?.role] || user?.role || ''}
               </Typography>
             </Box>
           </Box>
@@ -244,20 +330,59 @@ export function TopBar({ onMobileToggle }) {
             onClose={handleUserMenuClose}
             transformOrigin={{ vertical: 'top', horizontal: 'right' }}
             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-            PaperProps={{ sx: { minWidth: 180, borderRadius: 2, mt: 1 } }}
+            PaperProps={{ sx: { minWidth: 200, borderRadius: 2, mt: 1 } }}
           >
             <Box sx={{ px: 2, py: 1 }}>
               <Typography variant="body2" fontWeight={600}>{user?.name}</Typography>
               <Typography variant="caption" color="text.secondary">{user?.email}</Typography>
             </Box>
             <Divider />
-            <MenuItem onClick={logout} sx={{ gap: 1.5, color: 'error.main' }}>
+            <MenuItem
+              onClick={() => {
+                handleUserMenuClose();
+                setProfileOpen(true);
+              }}
+              sx={{ gap: 1.5, py: 1 }}
+            >
+              <PersonOutlineOutlinedIcon fontSize="small" color="action" />
+              Edit Profile
+            </MenuItem>
+            {(user?.role === ROLES.MANAGER || location.pathname.startsWith('/manager')) && (
+              <MenuItem
+                onClick={() => {
+                  handleUserMenuClose();
+                  setSettingsOpen(true);
+                }}
+                sx={{ gap: 1.5, py: 1 }}
+              >
+                <SettingsOutlinedIcon fontSize="small" color="action" />
+                Settings
+              </MenuItem>
+            )}
+            {(user?.role === ROLES.HR || location.pathname.startsWith('/hr')) && (
+              <MenuItem
+                onClick={() => {
+                  handleUserMenuClose();
+                  setRecruitOpen(true);
+                }}
+                sx={{ gap: 1.5, py: 1 }}
+              >
+                <PersonAddAltOutlinedIcon fontSize="small" color="primary" />
+                Recruit &amp; Onboard User
+              </MenuItem>
+            )}
+            <Divider />
+            <MenuItem onClick={logout} sx={{ gap: 1.5, color: 'error.main', py: 1 }}>
               <LogoutOutlinedIcon fontSize="small" />
               Sign out
             </MenuItem>
           </Menu>
         </Box>
       </Toolbar>
+
+      <ProfileDialog open={profileOpen} onClose={() => setProfileOpen(false)} />
+      <TaskStatusSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <RecruitUserDialog open={recruitOpen} onClose={() => setRecruitOpen(false)} />
     </AppBar>
   );
 }

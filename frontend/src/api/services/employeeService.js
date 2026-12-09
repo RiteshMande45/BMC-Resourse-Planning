@@ -2,6 +2,7 @@ import { axiosClient } from '../axiosClient';
 import { ENDPOINTS } from '../endpoints';
 import { mockDelay } from '../../mocks';
 import { MOCK_EMPLOYEES } from '../../mocks/employees';
+import { getManagedEmployees } from '../../utils/userStore';
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 
@@ -26,7 +27,7 @@ export function normalizeEmployee(raw) {
 
 export async function getEmployees(filters = {}) {
   if (USE_MOCK) {
-    let list = [...MOCK_EMPLOYEES];
+    let list = getManagedEmployees();
 
     if (filters.skill) {
       const q = filters.skill.toLowerCase();
@@ -51,7 +52,7 @@ export async function getEmployees(filters = {}) {
 
 export async function getEmployeeById(id) {
   if (USE_MOCK) {
-    const found = MOCK_EMPLOYEES.find((e) => e.id === id);
+    const found = getManagedEmployees().find((e) => e.id === id);
     return mockDelay(found ? normalizeEmployee(found) : null);
   }
   const { data } = await axiosClient.get(ENDPOINTS.employees.detail(id));
@@ -64,15 +65,20 @@ export async function getEmployeeById(id) {
 export async function getEmployeeAvailability(weeks = 8) {
   if (USE_MOCK) {
     const weekLabels = [
-      'W1 (3 Nov)',
-      'W2 (10 Nov)',
-      'W3 (17 Nov)',
-      'W4 (24 Nov)',
-      'W5 (1 Dec)',
-      'W6 (8 Dec)',
-      'W7 (15 Dec)',
-      'W8 (22 Dec)',
+      'W1',
+      'W2',
+      'W3',
+      'W4',
+      'W1',
+      'W2',
+      'W3',
+      'W4',
     ].slice(0, weeks);
+
+    const monthGroups = [
+      { label: 'Nov 2026', span: 4 },
+      { label: 'Dec 2026', span: 4 },
+    ];
 
     const people = [
       { name: 'S. Iyer', designation: 'Developer', weeks: [0, 0, 0, 0, 50, 50, 50, 50], leaveWeek: 1 },
@@ -85,7 +91,7 @@ export async function getEmployeeAvailability(weeks = 8) {
       { name: 'Sneha Patel', designation: 'Database Architect', weeks: [110, 110, 110, 110, 110, 110, 110, 110] }, // > 100%
     ];
 
-    return mockDelay({ weekLabels, people });
+    return mockDelay({ weekLabels, monthGroups, people });
   }
 
   const { data } = await axiosClient.get(ENDPOINTS.employees.availability('all'), { params: { weeks } });

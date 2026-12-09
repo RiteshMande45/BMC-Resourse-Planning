@@ -40,6 +40,19 @@ export const MOCK_LEAVES = [
     status: LEAVE_STATUS.APPLIED,
     syncedAt: '2026-11-02 08:30',
   },
+  {
+    id: 'lev-4',
+    employeeId: 'emp-desai',
+    employeeName: 'K. Desai',
+    fromDate: '2026-12-10',
+    toDate: '2026-12-11',
+    days: 2,
+    halfDay: false,
+    type: 'Privilege Leave',
+    reason: 'Family travel',
+    status: LEAVE_STATUS.PENDING_OWNER,
+    syncedAt: 'HR Approved · Pending Owner Approval',
+  },
 ];
 
 export const MOCK_LEAVE_SUMMARY = {

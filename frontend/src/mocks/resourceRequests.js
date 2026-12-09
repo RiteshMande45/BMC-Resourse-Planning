@@ -1,7 +1,7 @@
 import { RESOURCE_REQUEST_STATUS, HR_ACTION } from '../constants/statuses';
 
 export const MOCK_RESOURCE_REQUESTS = [
-  // 3 requests waiting for Owner in inbox
+  // Requests sent directly from Manager to HR (Manager -> HR -> Owner workflow)
   {
     id: 'req-1',
     projectId: 'proj-1',
@@ -12,7 +12,7 @@ export const MOCK_RESOURCE_REQUESTS = [
     fromDate: '2026-11-15',
     toDate: '2027-03-31',
     note: 'Urgent need for AWS cloud automation expert to finalize production migration.',
-    status: RESOURCE_REQUEST_STATUS.SENT_TO_OWNER,
+    status: RESOURCE_REQUEST_STATUS.SENT_TO_HR,
     ownerNote: null,
     hrAction: null,
     hrNote: null,
@@ -20,7 +20,7 @@ export const MOCK_RESOURCE_REQUESTS = [
       { id: 'reql-1', skillId: 'skl-6', skillName: 'AWS', peopleCount: 1, percent: 100 },
     ],
     events: [
-      { id: 'ev-1', action: 'Created by Manager', userName: 'Durgadas Barhate', at: '2026-11-01 10:30' },
+      { id: 'ev-1', action: 'Sent to HR by Manager', userName: 'Durgadas Barhate', at: '2026-11-01 10:30' },
     ],
   },
   {
@@ -33,7 +33,7 @@ export const MOCK_RESOURCE_REQUESTS = [
     fromDate: '2026-12-01',
     toDate: '2027-04-30',
     note: 'Need 2 QA automation engineers for regression test cycle on release 4.2.',
-    status: RESOURCE_REQUEST_STATUS.SENT_TO_OWNER,
+    status: RESOURCE_REQUEST_STATUS.SENT_TO_HR,
     ownerNote: null,
     hrAction: null,
     hrNote: null,
@@ -41,7 +41,7 @@ export const MOCK_RESOURCE_REQUESTS = [
       { id: 'reql-2', skillId: 'skl-13', skillName: 'Automation Testing', peopleCount: 2, percent: 50 },
     ],
     events: [
-      { id: 'ev-2', action: 'Created by Manager', userName: 'Manager B', at: '2026-11-01 11:15' },
+      { id: 'ev-2', action: 'Sent to HR by Manager', userName: 'Manager B', at: '2026-11-01 11:15' },
     ],
   },
   {
@@ -56,13 +56,14 @@ export const MOCK_RESOURCE_REQUESTS = [
     note: 'Deep learning engineer to speed up inference pipeline.',
     status: RESOURCE_REQUEST_STATUS.SENT_TO_OWNER,
     ownerNote: null,
-    hrAction: null,
-    hrNote: null,
+    hrAction: HR_ACTION.HIRE,
+    hrNote: 'No internal Deep Learning engineers free — escalated to Owner for hiring approval.',
     lines: [
       { id: 'reql-3', skillId: 'skl-15', skillName: 'Deep Learning', peopleCount: 1, percent: 100 },
     ],
     events: [
-      { id: 'ev-3', action: 'Created by Manager', userName: 'Manager C', at: '2026-11-01 14:00' },
+      { id: 'ev-3', action: 'Sent to HR by Manager', userName: 'Manager C', at: '2026-11-01 14:00' },
+      { id: 'ev-3b', action: 'Escalated to Owner by HR', userName: 'Test HR', at: '2026-11-02 09:45' },
     ],
   },
 

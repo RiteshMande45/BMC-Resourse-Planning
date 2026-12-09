@@ -46,9 +46,9 @@ export function ClientsTab({ clients = [], onRefresh }) {
         </Typography>
       ),
     },
-    { field: 'contactName', headerName: 'Contact Person', minWidth: 160 },
+    { field: 'contactName', headerName: 'Client Name', minWidth: 160 },
     { field: 'contactEmail', headerName: 'Email', minWidth: 180 },
-    { field: 'contactPhone', headerName: 'Phone', minWidth: 140 },
+    { field: 'contactPhone', headerName: 'Contact Number', minWidth: 140 },
     {
       field: 'projectsCount',
       headerName: 'Active Projects',
@@ -88,7 +88,7 @@ export function ClientsTab({ clients = [], onRefresh }) {
               </Grid>
               <Grid item xs={12} sm={6}>
                 <TextField
-                  label="Primary Contact Person"
+                  label="Client Name"
                   required
                   fullWidth
                   value={clientForm.contactName}
@@ -107,7 +107,7 @@ export function ClientsTab({ clients = [], onRefresh }) {
               </Grid>
               <Grid item xs={12}>
                 <TextField
-                  label="Contact Phone"
+                  label="Contact Number"
                   fullWidth
                   value={clientForm.contactPhone}
                   onChange={(e) => setClientForm({ ...clientForm, contactPhone: e.target.value })}

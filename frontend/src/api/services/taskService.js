@@ -18,7 +18,10 @@ export function normalizeTask(raw) {
     assigneeName: raw.assignee_name || raw.assigneeName || 'Unassigned',
     estimateHrs: Number(raw.estimate_hrs || raw.estimateHrs || 0),
     loggedHrs: Number(raw.logged_hrs || raw.loggedHrs || 0),
+    startDate: raw.start_date || raw.startDate || null,
     dueDate: raw.due_date || raw.dueDate,
+    startedAt: raw.started_at || raw.startedAt || null,
+    workDate: raw.work_date || raw.workDate || null,
     status: raw.status || 'todo',
     blockedReason: raw.blocked_reason || raw.blockedReason || null,
     isMilestone: Boolean(raw.is_milestone || raw.isMilestone),
@@ -71,8 +74,9 @@ export async function createTask(taskData) {
       assigneeName: taskData.assigneeName || 'Test Employee',
       estimateHrs: Number(taskData.estimateHrs || 8),
       loggedHrs: 0,
+      startDate: taskData.startDate || taskData.start_date || null,
       dueDate: taskData.dueDate,
-      status: 'todo',
+      status: taskData.status || 'todo',
       isMilestone: Boolean(taskData.isMilestone),
     };
     inMemoryTasks.unshift(newTask);
@@ -81,6 +85,16 @@ export async function createTask(taskData) {
 
   const { data } = await axiosClient.post(ENDPOINTS.projects.tasks(taskData.projectId), taskData);
   return normalizeTask(data.task || data);
+}
+
+export async function deleteTask(id) {
+  if (USE_MOCK) {
+    inMemoryTasks = inMemoryTasks.filter((t) => t.id !== id);
+    return mockDelay({ deleted: true, id }, 200);
+  }
+
+  const { data } = await axiosClient.delete(ENDPOINTS.tasks.delete(id));
+  return data;
 }
 
 export async function createSubtask(parentTaskId, subtaskData) {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Card from '@mui/material/Card';
@@ -8,13 +8,18 @@ import IconButton from '@mui/material/IconButton';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
+import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import StopRoundedIcon from '@mui/icons-material/StopRounded';
 import { useTheme } from '@mui/material/styles';
+import dayjs from 'dayjs';
 import { SectionCard } from '../../../components/common/SectionCard';
 import { DataTable } from '../../../components/common/DataTable';
 import { ProgressCell } from '../../../components/common/ProgressCell';
 import { NoteDialog } from '../../../components/common/NoteDialog';
 import { formatDate } from '../../../utils/dates';
+import { formatClockHours } from '../../../utils/timesheetAutoFill';
 import { updateTask } from '../../../api/services/taskService';
+import { createTimeEntry } from '../../../api/services/timesheetService';
 import { useNotification } from '../../../context/NotificationContext';
 
 export function MyTasksTab({
@@ -29,6 +34,14 @@ export function MyTasksTab({
   const [menuAnchor, setMenuAnchor] = useState(null);
   const [selectedTask, setSelectedTask] = useState(null);
   const [blockerDialogOpen, setBlockerDialogOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const hasRunningTask = (tasks || []).some((t) => t.status === 'in_progress' && t.startedAt);
+  useEffect(() => {
+    if (!hasRunningTask) return undefined;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasRunningTask]);
 
   const columns = [
     { key: 'todo', label: 'To Do', countColor: '#6B7280' },
@@ -46,8 +59,83 @@ export function MyTasksTab({
     setMenuAnchor(null);
   };
 
+  const handleStartTask = async (task) => {
+    if (!task) return;
+    const startedAt = new Date().toISOString();
+    const workDate = dayjs(startedAt).format('YYYY-MM-DD');
+    try {
+      await updateTask(task.id, {
+        status: 'in_progress',
+        startedAt,
+        started_at: startedAt,
+        workDate,
+        work_date: workDate,
+      });
+      showNotification(
+        `Started "${task.title}" on ${formatDate(workDate)} at ${dayjs(startedAt).format('hh:mm A')}. Tracking hours & minutes.`,
+        'info'
+      );
+      handleCloseMenu();
+      onRefresh && onRefresh();
+    } catch (err) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  const handleStopOrCompleteTask = async (task, targetStatus = 'in_progress') => {
+    if (!task) return;
+    try {
+      const workDate = dayjs().format('YYYY-MM-DD');
+      let addedDecimalHrs = 0;
+      if (task.startedAt) {
+        const diffMs = Math.max(60000, Date.now() - new Date(task.startedAt).getTime());
+        const elapsedMinutes = Math.max(1, Math.round(diffMs / 60000));
+        addedDecimalHrs = Number((elapsedMinutes / 60).toFixed(4));
+        await createTimeEntry({
+          taskId: task.id,
+          taskTitle: task.title,
+          employeeId: task.assigneeId || 'emp-4',
+          employeeName: task.assigneeName || 'Test Employee',
+          workDate,
+          hours: addedDecimalHrs,
+          note: `Auto-tracked session for "${task.title}" (${formatClockHours(addedDecimalHrs)} hrs)`,
+          source: 'task_timer',
+        });
+      }
+      const nextLoggedHrs = Number((Number(task.loggedHrs || 0) + addedDecimalHrs).toFixed(4));
+      await updateTask(task.id, {
+        status: targetStatus,
+        loggedHrs: nextLoggedHrs,
+        logged_hrs: nextLoggedHrs,
+        startedAt: null,
+        started_at: null,
+        workDate,
+        work_date: workDate,
+        ...(targetStatus === 'done' ? { completedAt: workDate } : {}),
+      });
+      if (addedDecimalHrs > 0) {
+        showNotification(
+          `Logged ${formatClockHours(addedDecimalHrs)} hrs on ${formatDate(workDate)} for "${task.title}"`,
+          'success'
+        );
+      } else {
+        showNotification(`Task status updated to ${targetStatus}`, 'success');
+      }
+      handleCloseMenu();
+      onRefresh && onRefresh();
+    } catch (err) {
+      showNotification(err.message, 'error');
+    }
+  };
+
   const handleStatusChange = async (newStatus) => {
     if (!selectedTask) return;
+    if (newStatus === 'in_progress' && selectedTask.status !== 'in_progress') {
+      return handleStartTask(selectedTask);
+    }
+    if (newStatus === 'done') {
+      return handleStopOrCompleteTask(selectedTask, 'done');
+    }
     try {
       await updateTask(selectedTask.id, { status: newStatus });
       showNotification(`Task status updated to ${newStatus}`, 'success');
@@ -170,18 +258,36 @@ export function MyTasksTab({
                       </IconButton>
                     </Box>
 
-                    {/* Subtitle matching Screenshot 1 */}
+                    {/* Subtitle matching Screenshot 1 + live timer info */}
                     {task.status === 'in_progress' ? (
-                      <Typography variant="caption" color="text.secondary" display="block">
-                        {task.projectName} · {task.loggedHrs} of {task.estimateHrs} h
-                      </Typography>
+                      <Box>
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          {task.projectName} · {formatClockHours(task.loggedHrs)} of {formatClockHours(task.estimateHrs)} hrs
+                        </Typography>
+                        {task.startedAt && (() => {
+                          const elapsedSecs = Math.max(0, Math.floor((nowMs - new Date(task.startedAt).getTime()) / 1000));
+                          const h = Math.floor(elapsedSecs / 3600);
+                          const m = Math.floor((elapsedSecs % 3600) / 60);
+                          const s = elapsedSecs % 60;
+                          return (
+                            <Typography variant="caption" color="primary.main" fontWeight={600} display="block" sx={{ mt: 0.25 }}>
+                              Started {formatDate(task.workDate || task.startedAt)} · {h}.{String(m).padStart(2, '0')}h ({String(s).padStart(2, '0')}s)
+                            </Typography>
+                          );
+                        })()}
+                        {!task.startedAt && task.workDate && (
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Last worked {formatDate(task.workDate)}
+                          </Typography>
+                        )}
+                      </Box>
                     ) : task.status === 'blocked' ? (
                       <Typography variant="caption" color="error.main" fontWeight={500} display="block">
                         {task.blockedReason || 'Waiting on: HR · reported 2 days ago'}
                       </Typography>
                     ) : task.status === 'done' ? (
                       <Typography variant="caption" color="text.secondary" display="block">
-                        Completed {formatDate(task.completedAt || '2026-11-03')}
+                        Completed {formatDate(task.completedAt || task.workDate || '2026-11-03')} · {formatClockHours(task.loggedHrs)} hrs logged
                       </Typography>
                     ) : (
                       <Typography variant="caption" color="text.secondary" display="block">
@@ -189,7 +295,31 @@ export function MyTasksTab({
                       </Typography>
                     )}
 
-                    <Box sx={{ mt: 1.5, display: 'flex', gap: 1 }}>
+                    <Box sx={{ mt: 1.5, display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center' }}>
+                      {task.status === 'todo' && (
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="primary"
+                          startIcon={<PlayArrowRoundedIcon sx={{ fontSize: 15 }} />}
+                          onClick={() => handleStartTask(task)}
+                          sx={{ fontSize: '0.72rem', py: 0.25, px: 1 }}
+                        >
+                          Start Task
+                        </Button>
+                      )}
+                      {task.status === 'in_progress' && task.startedAt && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="success"
+                          startIcon={<StopRoundedIcon sx={{ fontSize: 15 }} />}
+                          onClick={() => handleStopOrCompleteTask(task, 'done')}
+                          sx={{ fontSize: '0.72rem', py: 0.25, px: 1 }}
+                        >
+                          Complete & Log
+                        </Button>
+                      )}
                       <Button
                         size="small"
                         variant="text"

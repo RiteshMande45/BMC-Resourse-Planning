@@ -15,17 +15,23 @@ import { SectionCard } from '../../../components/common/SectionCard';
 import { DataTable } from '../../../components/common/DataTable';
 import { StatusChip } from '../../../components/common/StatusChip';
 import { NoteDialog } from '../../../components/common/NoteDialog';
+import { DocumentPreviewModal } from '../../../components/common/DocumentPreviewModal';
 import { formatDate } from '../../../utils/dates';
 import { forwardToHr, returnToManager } from '../../../api/services/resourceRequestService';
+import { ownerApproveLeave, ownerRejectLeave } from '../../../api/services/hrService';
 import { useNotification } from '../../../context/NotificationContext';
+import { LEAVE_STATUS } from '../../../constants/statuses';
 
-export function RequestsInboxTab({ requests = [], loading = false, error = null, onRefresh }) {
+export function RequestsInboxTab({ requests = [], leaves = [], loading = false, error = null, onRefresh }) {
   const { showNotification } = useNotification();
   const [returnDialogOpen, setReturnDialogOpen] = useState(false);
   const [selectedReq, setSelectedReq] = useState(null);
   const [forwardDialogOpen, setForwardDialogOpen] = useState(false);
   const [forwardNote, setForwardNote] = useState('');
   const [historyReq, setHistoryReq] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
+  const [leaveRejectOpen, setLeaveRejectOpen] = useState(false);
+  const [selectedLeave, setSelectedLeave] = useState(null);
 
   const handleOpenForward = (req) => {
     setSelectedReq(req);
@@ -61,6 +67,112 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
     }
   };
 
+  const handleApproveLeave = async (leave) => {
+    try {
+      await ownerApproveLeave(leave.id);
+      showNotification(`Approved ${leave.employeeName}'s ${leave.type}. Leave & balance updated.`, 'success');
+      onRefresh && onRefresh();
+    } catch (err) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  const handleOpenRejectLeave = (leave) => {
+    setSelectedLeave(leave);
+    setLeaveRejectOpen(true);
+  };
+
+  const handleConfirmRejectLeave = async (reason) => {
+    if (!selectedLeave) return;
+    try {
+      await ownerRejectLeave(selectedLeave.id, reason);
+      showNotification(`Rejected ${selectedLeave.employeeName}'s leave request.`, 'warning');
+      onRefresh && onRefresh();
+    } catch (err) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  const ownerLeaveRows = (leaves || [])
+    .filter((l) => l.status !== LEAVE_STATUS.APPLIED && l.status !== LEAVE_STATUS.CANCELLED)
+    .sort((a, b) => (a.status === LEAVE_STATUS.PENDING_OWNER ? -1 : b.status === LEAVE_STATUS.PENDING_OWNER ? 1 : 0));
+
+  const leaveColumns = [
+    {
+      field: 'employeeName',
+      headerName: 'Employee',
+      minWidth: 140,
+      renderCell: (row) => (
+        <Typography variant="body2" fontWeight={600}>
+          {row.employeeName}
+        </Typography>
+      ),
+    },
+    { field: 'type', headerName: 'Leave Type', minWidth: 130 },
+    {
+      field: 'period',
+      headerName: 'Leave Window',
+      minWidth: 170,
+      renderCell: (row) => `${formatDate(row.fromDate)} – ${formatDate(row.toDate)}`,
+    },
+    { field: 'days', headerName: 'Days', minWidth: 70, align: 'center' },
+    {
+      field: 'status',
+      headerName: 'Status',
+      minWidth: 165,
+      renderCell: (row) => <StatusChip status={row.status} />,
+    },
+    {
+      field: 'notes',
+      headerName: 'Reason / Clash',
+      minWidth: 200,
+      renderCell: (row) => (
+        <Box>
+          {row.clashTaskTitle && (
+            <Typography variant="caption" color="error.main" fontWeight={600} display="block">
+              Clashes with: "{row.clashTaskTitle}"
+            </Typography>
+          )}
+          <Typography variant="caption" color="text.secondary" display="block">
+            {row.rejectionReason ? `Rejected: ${row.rejectionReason}` : row.reason || row.syncedAt}
+          </Typography>
+        </Box>
+      ),
+    },
+    {
+      field: 'actions',
+      headerName: 'Owner Action',
+      minWidth: 175,
+      renderCell: (row) =>
+        row.status === LEAVE_STATUS.PENDING_OWNER ? (
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              onClick={() => handleApproveLeave(row)}
+              sx={{ fontSize: '0.75rem', py: 0.4, px: 1.25 }}
+            >
+              Approve
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              color="error"
+              onClick={() => handleOpenRejectLeave(row)}
+              sx={{ fontSize: '0.75rem', py: 0.4, px: 1.25 }}
+            >
+              Reject
+            </Button>
+          </Box>
+        ) : (
+          <Typography variant="caption" color="text.secondary">
+            Processed
+          </Typography>
+        ),
+    },
+  ];
+
   const columns = [
     {
       field: 'projectName',
@@ -79,18 +191,46 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
     },
     {
       field: 'skills',
-      headerName: 'Skills Requested',
-      minWidth: 170,
+      headerName: 'Skills & AI Candidate',
+      minWidth: 210,
       renderCell: (row) => (
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-          {row.lines?.map((line, idx) => (
-            <Chip
-              key={idx}
-              label={`${line.skillName} (${line.peopleCount}p @ ${line.percent}%)`}
-              size="small"
-              variant="outlined"
-            />
-          ))}
+        <Box>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+            {row.lines?.map((line, idx) => (
+              <Chip
+                key={idx}
+                label={`${line.skillName} (${line.peopleCount}p @ ${line.percent}%)`}
+                size="small"
+                variant="outlined"
+              />
+            ))}
+          </Box>
+          {row.candidate && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.75, flexWrap: 'wrap' }}>
+              <Chip
+                size="small"
+                color="success"
+                label={`${row.candidate.name} (${row.candidate.matchPercent}% AI Match)`}
+                sx={{ height: 20, fontSize: '0.7rem', fontWeight: 600 }}
+              />
+              {row.candidate.resumeName && (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() =>
+                    setPreviewDoc({
+                      name: row.candidate.resumeName,
+                      url: row.candidate.resumeUrl || '#',
+                      type: 'Resume',
+                    })
+                  }
+                  sx={{ p: 0, minWidth: 'auto', fontSize: '0.72rem' }}
+                >
+                  View Resume
+                </Button>
+              )}
+            </Box>
+          )}
         </Box>
       ),
     },
@@ -120,7 +260,7 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
                 onClick={() => handleOpenForward(row)}
                 sx={{ fontSize: '0.75rem', py: 0.5 }}
               >
-                Forward to HR
+                Approve & Return to HR
               </Button>
               <Button
                 variant="outlined"
@@ -150,10 +290,19 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
     <Box>
       <SectionCard
         title="Requests Inbox"
-        subtitle="Review resource staffing requests submitted by Project Managers."
+        subtitle="Review resource staffing requests escalated by HR for hiring or budget approval."
         noPadding
+        sx={{ mb: 3 }}
       >
         <DataTable columns={columns} rows={requests} loading={loading} error={error} />
+      </SectionCard>
+
+      <SectionCard
+        title="Leave Approvals (Forwarded by HR)"
+        subtitle="Review employee leave requests approved by HR and give final Owner approval or rejection."
+        noPadding
+      >
+        <DataTable columns={leaveColumns} rows={ownerLeaveRows} loading={loading} error={error} />
       </SectionCard>
 
       {/* Forward to HR Dialog */}
@@ -249,6 +398,24 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
           <Button onClick={() => setHistoryReq(null)}>Close</Button>
         </DialogActions>
       </Dialog>
+
+      <DocumentPreviewModal
+        open={Boolean(previewDoc)}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
+
+      <NoteDialog
+        open={leaveRejectOpen}
+        title="Reject Leave Request"
+        prompt={`Specify reason for rejecting ${selectedLeave?.employeeName}'s ${selectedLeave?.type}:`}
+        placeholder="e.g. Critical project delivery window..."
+        minLength={5}
+        confirmLabel="Reject Leave"
+        confirmColor="error"
+        onClose={() => setLeaveRejectOpen(false)}
+        onSubmit={handleConfirmRejectLeave}
+      />
     </Box>
   );
 }

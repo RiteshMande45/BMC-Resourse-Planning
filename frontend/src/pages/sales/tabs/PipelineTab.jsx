@@ -90,7 +90,7 @@ export function PipelineTab({ deals = [], clients = [], onRefresh }) {
 
   return (
     <SectionCard
-      title="Sales Opportunity Pipeline (SA-4)"
+      title="Sales Opportunity Pipeline"
       subtitle="Track probability, deal values, and expected starts for resource forecasting."
       noPadding
       actions={

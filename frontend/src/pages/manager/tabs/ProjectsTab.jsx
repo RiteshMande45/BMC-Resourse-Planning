@@ -1,16 +1,19 @@
-import React from 'react';
+import React, { useState } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { SectionCard } from '../../../components/common/SectionCard';
 import { DataTable } from '../../../components/common/DataTable';
 import { StatusChip } from '../../../components/common/StatusChip';
 import { ProgressCell } from '../../../components/common/ProgressCell';
+import { DocumentPreviewModal } from '../../../components/common/DocumentPreviewModal';
 import { formatDate } from '../../../utils/dates';
 import { formatCurrency } from '../../../utils/formatters';
 
 export function ProjectsTab({ projects = [], onStartPlanning }) {
+  const [previewDoc, setPreviewDoc] = useState(null);
   const newProjects = projects.filter((p) => p.status === 'new');
   const myProjects = projects.filter((p) => p.status !== 'new');
 
@@ -43,6 +46,32 @@ export function ProjectsTab({ projects = [], onStartPlanning }) {
       headerName: 'Team',
       minWidth: 80,
       align: 'center',
+    },
+    {
+      field: 'documents',
+      headerName: 'Project Docs',
+      minWidth: 150,
+      renderCell: (row) =>
+        row.documents?.length > 0 ? (
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+            {row.documents.map((d) => (
+              <Button
+                key={d.id || d.name}
+                size="small"
+                variant="outlined"
+                startIcon={<VisibilityOutlinedIcon fontSize="small" />}
+                onClick={() => setPreviewDoc(d)}
+                sx={{ fontSize: '0.72rem', py: 0.25, px: 1 }}
+              >
+                {d.type || 'View Doc'}
+              </Button>
+            ))}
+          </Box>
+        ) : (
+          <Typography variant="caption" color="text.secondary">
+            —
+          </Typography>
+        ),
     },
     {
       field: 'progress',
@@ -88,13 +117,25 @@ export function ProjectsTab({ projects = [], onStartPlanning }) {
                     ))}
                   </Box>
                 </Box>
-                <Button
-                  variant="contained"
-                  color="primary"
-                  onClick={() => onStartPlanning && onStartPlanning(p)}
-                >
-                  Start Planning
-                </Button>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  {p.documents?.length > 0 && (
+                    <Button
+                      variant="outlined"
+                      size="small"
+                      startIcon={<VisibilityOutlinedIcon fontSize="small" />}
+                      onClick={() => setPreviewDoc(p.documents[0])}
+                    >
+                      View {p.documents[0].type || 'SOW'}
+                    </Button>
+                  )}
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    onClick={() => onStartPlanning && onStartPlanning(p)}
+                  >
+                    Start Planning
+                  </Button>
+                </Box>
               </Box>
             ))}
           </Box>
@@ -109,6 +150,12 @@ export function ProjectsTab({ projects = [], onStartPlanning }) {
       <SectionCard title="My Managed Projects" noPadding>
         <DataTable columns={myProjectColumns} rows={myProjects} />
       </SectionCard>
+
+      <DocumentPreviewModal
+        open={Boolean(previewDoc)}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </Box>
   );
 }

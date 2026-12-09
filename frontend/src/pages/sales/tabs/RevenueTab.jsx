@@ -35,7 +35,18 @@ export function RevenueTab({ revenueData = [] }) {
   return (
     <Box>
       <SectionCard title="Contract Value & Revenue Realization" sx={{ mb: 3 }}>
-        <RevenueBarChart data={revenueData} title="Contract Value vs Invoiced per Project" />
+        <RevenueBarChart
+          data={revenueData}
+          title="Contract Value vs Invoiced Value per Project"
+          barGap={0}
+          barCategoryGap="24%"
+          contractLabel="Contract Value"
+          invoicedLabel="Invoiced Value"
+          contractColor="#22C55E"
+          invoicedColor="#EF4444"
+          sharedTooltip={false}
+          selectableBar={true}
+        />
       </SectionCard>
 
       <SectionCard title="Project Billing Status" noPadding>

@@ -20,6 +20,7 @@ export function plannedAllocation(allocs = [], date) {
   const target = dayjs(date);
 
   return allocs.reduce((sum, a) => {
+    if (a.status === 'RELEASED') return sum;
     const from = dayjs(a.fromDate || a.from_date);
     const to = dayjs(a.toDate || a.to_date);
     if (target.isSameOrAfter(from, 'day') && target.isSameOrBefore(to, 'day')) {
@@ -54,6 +55,7 @@ export function temporarilyFreePercent(personAllocs = [], openTasksByProject = {
   let freePercent = 0;
 
   for (const alloc of personAllocs) {
+    if (alloc.status === 'RELEASED') continue;
     const pId = alloc.projectId || alloc.project_id;
     const tasks = openTasksByProject[pId] || [];
     // Only counts if there are open tasks and ALL open tasks on this project are 'blocked'
@@ -84,7 +86,7 @@ export function projectWorkPercent(tasks = []) {
   for (const t of tasks) {
     const est = Number(t.estimateHrs || t.estimate_hrs || 0);
     totalEst += est;
-    if (t.status === 'done') {
+    if (t.status === 'done' || t.status === 'completed') {
       doneEst += est;
     }
   }
@@ -158,4 +160,72 @@ export function timesheetCompliance(daysLoggedOnTime = 0, workingDays = 5) {
   if (!workingDays || workingDays <= 0) return 1;
   return Number(Math.min(1, Math.max(0, daysLoggedOnTime / workingDays)).toFixed(2));
 }
+
+/**
+ * Workload % = remaining estimated hours of open tasks ÷ available hours
+ */
+export function workloadPercent(remainingEstimatedHours = 0, availableHours = 40) {
+  if (!availableHours || availableHours <= 0) return 0;
+  return Math.round((Number(remainingEstimatedHours) / Number(availableHours)) * 100);
+}
+
+/**
+ * Actual utilisation % = approved timesheet hours ÷ available hours
+ */
+export function actualUtilisationPercent(approvedTimesheetHours = 0, availableHours = 40) {
+  if (!availableHours || availableHours <= 0) return 0;
+  return Math.round((Number(approvedTimesheetHours) / Number(availableHours)) * 100);
+}
+
+/**
+ * Task completion % = estimated hours of done tasks ÷ total estimated hours of assigned tasks
+ */
+export function taskCompletionPercent(estimatedHoursDone = 0, totalEstimatedHours = 0) {
+  if (!totalEstimatedHours || totalEstimatedHours <= 0) return 0;
+  return Math.round((Number(estimatedHoursDone) / Number(totalEstimatedHours)) * 100);
+}
+
+/**
+ * Flag anyone whose workload or actual utilisation is above 100%
+ */
+export function isOverallocated(workloadPct = 0, actualUtilisationPct = 0) {
+  return Number(workloadPct) > 100 || Number(actualUtilisationPct) > 100;
+}
+
+/**
+ * Feature 7: Employee availability across projects
+ * Planned hours = available hours × allocation %
+ */
+export function plannedHours(availableHours = 40, allocationPercent = 100) {
+  if (!availableHours || availableHours <= 0) return 0;
+  return Number(((Number(availableHours) * Number(allocationPercent)) / 100).toFixed(1));
+}
+
+/**
+ * Feature 7: Utilisation on that project = approved hours on that project ÷ planned hours
+ */
+export function projectUtilisationPercent(approvedHours = 0, plannedHoursVal = 0) {
+  if (!plannedHoursVal || Number(plannedHoursVal) <= 0) return 0;
+  return Math.round((Number(approvedHours) / Number(plannedHoursVal)) * 100);
+}
+
+/**
+ * Feature 7: Total allocation % across all active projects for an employee
+ */
+export function totalAllocationPercent(allocations = []) {
+  if (!allocations || !allocations.length) return 0;
+  return allocations.reduce((sum, a) => {
+    if (a.status === 'RELEASED') return sum;
+    return sum + Number(a.percent || 0);
+  }, 0);
+}
+
+/**
+ * Feature 7: Free capacity % = 100% − total allocation %
+ */
+export function freeCapacityPercent(totalAllocPercent = 0) {
+  return Math.max(0, 100 - Number(totalAllocPercent));
+}
+
+
 
