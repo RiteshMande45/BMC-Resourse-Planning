@@ -67,7 +67,7 @@ export function TaskStatusProvider({ children }) {
 
   const removeStatus = useCallback((key) => {
     setStatuses((prev) => {
-      const next = prev.filter((s) => s.isDefault || s.key !== key);
+      const next = prev.filter((s) => s.key !== key);
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } catch {

@@ -26,9 +26,12 @@ import { useTaskStatuses } from '../../../context/TaskStatusContext';
 export function TasksTab({ tasks = [], onRefresh }) {
   const theme = useTheme();
   const { showNotification } = useNotification();
-  const { statuses: columns } = useTaskStatuses();
+  const { statuses: columns, removeStatus } = useTaskStatuses();
   const [menuAnchor, setMenuAnchor] = useState(null);
   const [activeTask, setActiveTask] = useState(null);
+  const [colMenuAnchor, setColMenuAnchor] = useState(null);
+  const [activeColumn, setActiveColumn] = useState(null);
+  const [statusToDelete, setStatusToDelete] = useState(null);
 
   // Edit task modal state
   const [editOpen, setEditOpen] = useState(false);
@@ -117,6 +120,34 @@ export function TasksTab({ tasks = [], onRefresh }) {
     setTaskToDelete(null);
   };
 
+  const handleOpenColMenu = (e, col) => {
+    setColMenuAnchor(e.currentTarget);
+    setActiveColumn(col);
+  };
+
+  const handleCloseColMenu = () => {
+    setColMenuAnchor(null);
+    setActiveColumn(null);
+  };
+
+  const handleRequestDeleteStatus = (col = activeColumn) => {
+    if (!col) return;
+    setStatusToDelete(col);
+    setColMenuAnchor(null);
+    setActiveColumn(null);
+  };
+
+  const handleConfirmDeleteStatus = () => {
+    if (!statusToDelete) return;
+    removeStatus(statusToDelete.key);
+    showNotification(`Deleted "${statusToDelete.label}" status from Task & Milestone Tracking`, 'info');
+    setStatusToDelete(null);
+  };
+
+  const handleCancelDeleteStatus = () => {
+    setStatusToDelete(null);
+  };
+
   const handleMoveStatus = async (newStatus) => {
     if (!activeTask) return;
     try {
@@ -161,17 +192,27 @@ export function TasksTab({ tasks = [], onRefresh }) {
                 <Typography variant="subtitle2" fontWeight={700}>
                   {col.label}
                 </Typography>
-                <Chip
-                  label={colTasks.length}
-                  size="small"
-                  sx={{
-                    fontWeight: 700,
-                    fontSize: '0.75rem',
-                    height: 22,
-                    bgcolor: col.color,
-                    color: '#FFFFFF',
-                  }}
-                />
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                  <Chip
+                    label={colTasks.length}
+                    size="small"
+                    sx={{
+                      fontWeight: 700,
+                      fontSize: '0.75rem',
+                      height: 22,
+                      bgcolor: col.color,
+                      color: '#FFFFFF',
+                    }}
+                  />
+                  <IconButton
+                    size="small"
+                    aria-label={`Column actions for ${col.label}`}
+                    onClick={(e) => handleOpenColMenu(e, col)}
+                    sx={{ p: 0.25 }}
+                  >
+                    <MoreVertIcon fontSize="small" />
+                  </IconButton>
+                </Box>
               </Box>
 
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -351,6 +392,36 @@ export function TasksTab({ tasks = [], onRefresh }) {
             </Button>
           </DialogActions>
         </form>
+      </Dialog>
+
+      {/* Kanban Column Three-Dots Menu (Available on all statuses from To Do to newly created) */}
+      <Menu anchorEl={colMenuAnchor} open={Boolean(colMenuAnchor)} onClose={handleCloseColMenu}>
+        <MenuItem
+          onClick={() => handleRequestDeleteStatus(activeColumn)}
+          sx={{ fontWeight: 600, color: 'error.main' }}
+        >
+          <DeleteOutlineIcon fontSize="small" sx={{ mr: 1 }} />
+          Delete
+        </MenuItem>
+      </Menu>
+
+      {/* Delete Status Confirmation Dialog (Two options: Cancel or Delete) */}
+      <Dialog open={Boolean(statusToDelete)} onClose={handleCancelDeleteStatus} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700 }}>Delete Status Column?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Are you sure you want to delete{' '}
+            <strong>{statusToDelete?.label || 'this status'}</strong> from Task &amp; Milestone Tracking?
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button variant="outlined" onClick={handleCancelDeleteStatus}>
+            Cancel
+          </Button>
+          <Button variant="contained" color="error" onClick={handleConfirmDeleteStatus}>
+            Delete
+          </Button>
+        </DialogActions>
       </Dialog>
 
       {/* Delete Task Confirmation Dialog (Two options: Cancel or Delete Task) */}

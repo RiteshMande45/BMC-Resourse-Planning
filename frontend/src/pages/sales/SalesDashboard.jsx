@@ -54,7 +54,7 @@ export function SalesDashboard() {
   const tabs = [
     { label: 'Projects' },
     { label: 'Create project' },
-    { label: 'Pipeline' },
+    { label: 'New Project Opportunities' },
     { label: 'Clients' },
     { label: 'Revenue' },
   ];
@@ -218,16 +218,6 @@ export function SalesDashboard() {
         title="Projects & revenue"
         subtitle="Create won projects, upload documents, assign a manager and track the pipeline."
         hideRoleSwitcher
-        actions={
-          <Button
-            variant="contained"
-            color="primary"
-            onClick={() => handleTabChange(null, 1)}
-            sx={{ fontWeight: 600, py: 0.75, px: 2.5 }}
-          >
-            New project
-          </Button>
-        }
       />
 
       {/* Single Row of 4 KPI Cards */}

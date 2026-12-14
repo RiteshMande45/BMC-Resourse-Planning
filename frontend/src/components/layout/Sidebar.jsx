@@ -59,7 +59,7 @@ const WORKSPACE_MENUS = {
     items: [
       { label: 'Projects & Revenue', tabIndex: 0, icon: <DashboardOutlinedIcon fontSize="small" /> },
       { label: 'Create Project', tabIndex: 1, icon: <AddCircleOutlineOutlinedIcon fontSize="small" /> },
-      { label: 'Pipeline', tabIndex: 2, icon: <TimelineOutlinedIcon fontSize="small" /> },
+      { label: 'New Project Opportunities', tabIndex: 2, icon: <TimelineOutlinedIcon fontSize="small" /> },
       { label: 'Clients', tabIndex: 3, icon: <PeopleOutlineOutlinedIcon fontSize="small" /> },
       { label: 'Invoices & Revenue', tabIndex: 4, icon: <ReceiptLongOutlinedIcon fontSize="small" /> },
     ],

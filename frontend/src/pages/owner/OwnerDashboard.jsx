@@ -11,8 +11,6 @@ import { getPortfolio, getUtilisation, getRevenue, getAuditLog, getUsers, getSet
 import { getProjects } from '../../api/services/projectService';
 import { getAllocations } from '../../api/services/allocationService';
 import { getResourceRequests } from '../../api/services/resourceRequestService';
-import { getLeaves } from '../../api/services/hrService';
-import { LEAVE_STATUS } from '../../constants/statuses';
 
 import OverviewTab from './tabs/OverviewTab';
 import RequestsInboxTab from './tabs/RequestsInboxTab';
@@ -32,7 +30,6 @@ export function OwnerDashboard() {
   const { data: monthlyUtilisation = [] } = useAsync(getUtilisation);
   const { data: revenueData = [] } = useAsync(getRevenue);
   const { data: requests = [], reload: reloadRequests } = useAsync(getResourceRequests);
-  const { data: leaveData = {}, reload: reloadLeaves } = useAsync(getLeaves);
   const { data: users = [], reload: reloadUsers } = useAsync(getUsers);
   const { data: settings = {} } = useAsync(getSettings);
   const { data: auditLog = [], reload: reloadAuditLog } = useAsync(getAuditLog);
@@ -40,9 +37,6 @@ export function OwnerDashboard() {
   const needsAttention = portfolioData?.needsAttention || [];
   const pendingOwnerRequests = (requests || []).filter(
     (r) => r.status === 'sent_to_owner'
-  ).length;
-  const pendingOwnerLeaves = (leaveData?.leaves || []).filter(
-    (l) => l.status === LEAVE_STATUS.PENDING_OWNER
   ).length;
 
   const activeProjectsCount = (projects || []).filter((p) => p.status === 'active').length;
@@ -123,7 +117,7 @@ export function OwnerDashboard() {
               onClick={() => setActiveTab(1)}
               sx={{ fontWeight: 600, py: 0.75, px: 2 }}
             >
-              Approve Requests ({pendingOwnerRequests + pendingOwnerLeaves})
+              Approve Requests ({pendingOwnerRequests})
             </Button>
           </Box>
         }
@@ -162,10 +156,8 @@ export function OwnerDashboard() {
       <TabPanel value={activeTab} index={1}>
         <RequestsInboxTab
           requests={requests}
-          leaves={leaveData?.leaves || []}
           onRefresh={() => {
             reloadRequests();
-            reloadLeaves();
             reloadPortfolio();
             reloadAuditLog();
           }}

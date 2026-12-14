@@ -251,7 +251,7 @@ export function AvailabilityTab({
   return (
     <Box>
       <SectionCard
-        title="Team Availability Matrix (Next 8 Weeks)"
+        title="Team Availability Matrix"
       subtitle="Week-by-week booked capacity. Cells indicate planned load and approved/applied leave."
       noPadding
     >

@@ -35,6 +35,7 @@ export function TaskStatusSettingsDialog({ open, onClose }) {
 
   const [newLabel, setNewLabel] = useState('');
   const [newColor, setNewColor] = useState('#6366F1');
+  const [statusToDelete, setStatusToDelete] = useState(null);
 
   const handleAdd = (e) => {
     e.preventDefault();
@@ -129,19 +130,14 @@ export function TaskStatusSettingsDialog({ open, onClose }) {
                   sx={{ height: 20, fontSize: '0.6875rem' }}
                 />
               </Box>
-              {!st.isDefault && (
-                <IconButton
-                  size="small"
-                  color="error"
-                  onClick={() => {
-                    removeStatus(st.key);
-                    showNotification(`Removed custom status "${st.label}"`, 'info');
-                  }}
-                  aria-label={`Remove ${st.label}`}
-                >
-                  <DeleteOutlineIcon fontSize="small" />
-                </IconButton>
-              )}
+              <IconButton
+                size="small"
+                color="error"
+                onClick={() => setStatusToDelete(st)}
+                aria-label={`Delete ${st.label}`}
+              >
+                <DeleteOutlineIcon fontSize="small" />
+              </IconButton>
             </Box>
           ))}
         </Box>
@@ -207,6 +203,33 @@ export function TaskStatusSettingsDialog({ open, onClose }) {
           Done
         </Button>
       </DialogActions>
+
+      {/* Confirm Status Delete Dialog */}
+      <Dialog open={Boolean(statusToDelete)} onClose={() => setStatusToDelete(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700 }}>Delete Status?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Are you sure you want to delete <strong>{statusToDelete?.label}</strong>?
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button variant="outlined" onClick={() => setStatusToDelete(null)}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="error"
+            onClick={() => {
+              if (!statusToDelete) return;
+              removeStatus(statusToDelete.key);
+              showNotification(`Removed status "${statusToDelete.label}"`, 'info');
+              setStatusToDelete(null);
+            }}
+          >
+            Delete
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Dialog>
   );
 }

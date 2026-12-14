@@ -20,6 +20,7 @@ import TeamAppraisalsTab from '../pages/manager/tabs/TeamAppraisalsTab';
 import ManagerProjectsTab from '../pages/manager/tabs/ProjectsTab';
 import PlanProjectTab from '../pages/manager/tabs/PlanProjectTab';
 import ProjectClosureTab from '../pages/manager/tabs/ProjectClosureTab';
+import AvailabilityTab from '../pages/manager/tabs/AvailabilityTab';
 import ResourceAllocationTab from '../pages/manager/tabs/ResourceAllocationTab';
 import ManagerTasksTab from '../pages/manager/tabs/TasksTab';
 import ManagerTimesheetsTab from '../pages/manager/tabs/TimesheetsTab';
@@ -142,7 +143,10 @@ describe('Dashboard Component Render Tests', () => {
   });
 
   it('renders SalesDashboard without crashing', () => {
-    expect(() => renderWithProviders(<SalesDashboard />)).not.toThrow();
+    const { getByRole, queryByRole } = renderWithProviders(<SalesDashboard />);
+    expect(queryByRole('button', { name: 'New project' })).toBeNull();
+    expect(getByRole('tab', { name: 'New Project Opportunities' })).toBeTruthy();
+    expect(queryByRole('tab', { name: 'Pipeline' })).toBeNull();
   });
 
   it('renders HrDashboard without crashing', () => {
@@ -264,6 +268,19 @@ describe('Dashboard Component Render Tests', () => {
     expect(kanbanView.getByText('Delete Task?')).toBeTruthy();
     expect(kanbanView.getByRole('button', { name: 'Cancel' })).toBeTruthy();
     expect(kanbanView.getByRole('button', { name: 'Delete Task' })).toBeTruthy();
+    fireEvent.click(kanbanView.getByRole('button', { name: 'Cancel' }));
+
+    // Column three-dots Delete with confirmation on any status (e.g. To Do)
+    const todoColMenuBtn = kanbanView.getByLabelText('Column actions for To Do');
+    fireEvent.click(todoColMenuBtn);
+    const deleteColItem = kanbanView.getByRole('menuitem', { name: 'Delete' });
+    fireEvent.click(deleteColItem);
+    expect(kanbanView.getByText('Delete Status Column?')).toBeTruthy();
+    expect(kanbanView.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    expect(kanbanView.getByRole('button', { name: 'Delete' })).toBeTruthy();
+    fireEvent.click(kanbanView.getByRole('button', { name: 'Delete' }));
+    expect(kanbanView.queryByLabelText('Column actions for To Do')).toBeNull();
+    localStorage.removeItem('bmc_custom_task_statuses');
 
     const empLeaveView = renderWithProviders(<EmployeeLeaveTab leaves={[]} leaveSummary={{ balance: 14 }} />);
     expect(empLeaveView.getByText('Apply Leave')).toBeTruthy();
@@ -300,33 +317,21 @@ describe('Dashboard Component Render Tests', () => {
     expect(salesRevenueView.getByText('Contract Value vs Invoiced Value per Project')).toBeTruthy();
   });
 
-  it('renders Owner Leave Approvals (Forwarded by HR)', () => {
+  it('does not render Leave Approvals (Forwarded by HR) in Owner Requests Inbox', () => {
     const ownerInboxView = renderWithProviders(
       <OwnerRequestsInboxTab
         requests={[]}
-        leaves={[
-          {
-            id: 'l2',
-            employeeName: 'K. Desai',
-            type: 'Privilege Leave',
-            fromDate: '2026-12-10',
-            toDate: '2026-12-11',
-            days: 2,
-            status: 'pending_owner',
-          },
-        ]}
       />
     );
-    expect(ownerInboxView.getByText('Leave Approvals (Forwarded by HR)')).toBeTruthy();
-    expect(ownerInboxView.getByText('K. Desai')).toBeTruthy();
-    expect(ownerInboxView.getByRole('button', { name: 'Approve' })).toBeTruthy();
+    expect(ownerInboxView.getByText('Requests Inbox')).toBeTruthy();
+    expect(ownerInboxView.queryByText('Leave Approvals (Forwarded by HR)')).toBeNull();
   });
 
-  it('renders Employee task start/complete timer controls with clock hours & date', () => {
+  it('renders Employee task project dropdown, status bars on all tasks, and hides My projects table', () => {
     const empTasksView = renderWithProviders(
       <EmployeeTasksTab
         tasks={[
-          { id: 't-todo', title: 'Write unit specs', projectName: 'BMC Control-M', status: 'todo', dueDate: '2026-12-10' },
+          { id: 't-todo', title: 'Write unit specs', projectName: 'BMC Control-M', status: 'todo', estimateHrs: 6, loggedHrs: 0, dueDate: '2026-12-10' },
           {
             id: 't-prog',
             title: 'Active timer work',
@@ -337,12 +342,42 @@ describe('Dashboard Component Render Tests', () => {
             workDate: '2026-12-06',
             startedAt: '2026-12-06T07:00:00.000Z',
           },
+          { id: 't-ai', title: 'ElliotAI task', projectName: 'ElliotAI', status: 'blocked', estimateHrs: 8, loggedHrs: 2, dueDate: '2026-12-15' },
+        ]}
+        myProjects={[
+          { projectId: 'proj-1', projectName: 'BMC Control-M', percent: 60 },
+          { projectId: 'proj-3', projectName: 'ElliotAI', percent: 40 },
         ]}
       />
     );
-    expect(empTasksView.getByRole('button', { name: /Start Task/i })).toBeTruthy();
+    expect(empTasksView.queryByText('Task Status Overview')).toBeNull();
+    expect(empTasksView.getByLabelText('Select Project')).toBeTruthy();
+    expect(empTasksView.queryByText('My projects')).toBeNull();
+    expect(empTasksView.getAllByRole('button', { name: /Start Task/i }).length).toBeGreaterThan(0);
     expect(empTasksView.getByRole('button', { name: /Complete & Log/i })).toBeTruthy();
     expect(empTasksView.getByText(/1\.30 of 4\.00 hrs/)).toBeTruthy();
+    expect(empTasksView.queryByRole('progressbar')).toBeNull();
+
+    fireEvent.mouseDown(empTasksView.getByLabelText('Select Project'));
+    fireEvent.click(empTasksView.getByRole('option', { name: 'ElliotAI' }));
+    expect(empTasksView.getByText('ElliotAI task')).toBeTruthy();
+    expect(empTasksView.queryByText('Write unit specs')).toBeNull();
+  });
+
+  it('renders Team Availability Matrix without (Next 8 Weeks) suffix', () => {
+    const availView = renderWithProviders(
+      <AvailabilityTab
+        availabilityData={{
+          weekLabels: ['W1', 'W2', 'W3', 'W4'],
+          monthGroups: [{ label: 'Nov 2026', span: 4 }],
+          people: [{ name: 'P. Nair', designation: 'QA', weeks: [60, 60, 60, 60] }],
+        }}
+        employees={[]}
+        allocations={[]}
+      />
+    );
+    expect(availView.getByText('Team Availability Matrix')).toBeTruthy();
+    expect(availView.queryByText(/Next 8 Weeks/i)).toBeNull();
   });
 
   it('renders Manager Timesheet Approvals with Month & Week dropdowns and hours-only column', () => {
