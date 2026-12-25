@@ -19,6 +19,11 @@ import {
   projectUtilisationPercent,
   totalAllocationPercent,
   freeCapacityPercent,
+  calculateSkillMatchScore,
+  normalizeSkillName,
+  countWorkingDays,
+  calculateTaskLoad,
+  calculatePeriodAllocation,
 } from './calculations';
 
 describe('PRD Calculations (src/utils/calculations.js)', () => {
@@ -172,6 +177,73 @@ describe('PRD Calculations (src/utils/calculations.js)', () => {
     expect(freeCapacityPercent(60)).toBe(40);
     expect(freeCapacityPercent(100)).toBe(0);
     expect(freeCapacityPercent(120)).toBe(0);
+  });
+
+  it('calculateSkillMatchScore matches Document 1 worked example (R1, R2, R3) and aliases', () => {
+    const reqs = [
+      { name: 'Java', category: 'primary', requiredLevel: 3 },
+      { name: 'Spring Boot', category: 'primary', requiredLevel: 3 },
+      { name: 'SQL', category: 'primary', requiredLevel: 2 },
+      { name: 'React', category: 'secondary', requiredLevel: 2 },
+      { name: 'AWS', category: 'secondary', requiredLevel: 2 },
+    ];
+    const r1 = calculateSkillMatchScore(reqs, [
+      { name: 'Java', level: 3 },
+      { name: 'SpringBoot', level: 2 },
+      { name: 'SQL', level: 2 },
+      { name: 'ReactJS', level: 1 },
+      { name: 'AWS', level: 2 },
+    ]);
+    expect(normalizeSkillName('ReactJS')).toBe('react');
+    expect(r1.primaryMatch).toBe(88.9);
+    expect(r1.secondaryMatch).toBe(75);
+    expect(r1.overallScore).toBe(86.1);
+    expect(r1.decision).toBe('eligible');
+
+    const r2 = calculateSkillMatchScore(reqs, [
+      { name: 'Java', level: 3 },
+      { name: 'Spring Boot', level: 3 },
+      { name: 'SQL', level: 1 },
+    ]);
+    expect(r2.decision).toBe('conditional');
+
+    const r3 = calculateSkillMatchScore(reqs, [
+      { name: 'Java', level: 2 },
+      { name: 'Spring Boot', level: 1 },
+      { name: 'SQL', level: 2 },
+      { name: 'React', level: 2 },
+      { name: 'AWS', level: 2 },
+    ]);
+    expect(r3.decision).toBe('not_eligible');
+  });
+
+  it('calculatePeriodAllocation matches Document 2 multi-project worked example and leave deduction', () => {
+    expect(countWorkingDays('2026-11-02', '2026-12-01')).toBe(22);
+    const loadA = calculateTaskLoad({ startDate: '2026-11-02', endDate: '2026-12-01', estimatedHours: 8 });
+    expect(loadA.taskPercent).toBe(4.55);
+
+    const week1 = calculatePeriodAllocation({
+      tasks: [
+        { projectName: 'A', startDate: '2026-11-02', endDate: '2026-12-01', estimatedHours: 8 },
+        { projectName: 'B', startDate: '2026-11-02', endDate: '2026-11-06', estimatedHours: 8 },
+        { projectName: 'C', startDate: '2026-11-02', endDate: '2026-11-13', estimatedHours: 20 },
+      ],
+      periodStart: '2026-11-02',
+      periodEnd: '2026-11-08',
+    });
+    expect(week1.totalHours).toBe(19.82);
+    expect(week1.totalPercent).toBe(49.55);
+    expect(week1.freeHours).toBe(20.18);
+    expect(week1.status).toBe('under_allocated');
+
+    const leaveWeek = calculatePeriodAllocation({
+      tasks: [{ projectName: 'B', startDate: '2026-11-02', endDate: '2026-11-06', estimatedHours: 8 }],
+      periodStart: '2026-11-02',
+      periodEnd: '2026-11-06',
+      leaveHours: 8,
+    });
+    expect(leaveWeek.capacityHours).toBe(32);
+    expect(leaveWeek.totalPercent).toBe(25);
   });
 });
 

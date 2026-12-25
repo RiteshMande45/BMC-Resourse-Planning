@@ -1,55 +1,821 @@
 const pool = require('../config/db');
+const { rankProjectCandidates, normalizeSkillLevel } = require('../services/skillMatchService');
+const { calculatePeriodAllocation, countWorkingDays } = require('../services/allocationCalculatorService');
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function computeProjectMetrics(project, tasks = [], allocations = []) {
+  let totalEst = 0;
+  let doneEst = 0;
+  for (const t of tasks) {
+    const est = Number(t.estimate_hrs || 0);
+    totalEst += est;
+    if (t.status === 'done' || t.status === 'completed') {
+      doneEst += est;
+    }
+  }
+  const workPercent = totalEst > 0 ? Math.min(100, Math.max(0, Math.round((doneEst / totalEst) * 100))) : 0;
+
+  let timePercent = 0;
+  if (project.start_date && project.due_date) {
+    const start = new Date(project.start_date);
+    const due = new Date(project.due_date);
+    const now = new Date();
+    const totalMs = due.getTime() - start.getTime();
+    if (totalMs <= 0) {
+      timePercent = 100;
+    } else {
+      const elapsedMs = now.getTime() - start.getTime();
+      timePercent = Math.min(100, Math.max(0, Math.round((elapsedMs / totalMs) * 100)));
+    }
+  }
+
+  const diff = timePercent - workPercent;
+  const health = diff <= 8 ? 'on_track' : diff <= 20 ? 'at_risk' : 'delayed';
+  const activeAllocs = allocations.filter((a) => a.status !== 'RELEASED');
+  const uniqueTeam = new Set(activeAllocs.map((a) => String(a.employee_id)));
+
+  return {
+    team_count: uniqueTeam.size,
+    work_percent: workPercent,
+    time_percent: timePercent,
+    health,
+  };
+}
+
+async function fetchProjectSkills(projectIds) {
+  if (!projectIds || projectIds.length === 0) return new Map();
+
+  let rows = [];
+  try {
+    const res = await pool.query(
+      `SELECT ps.project_id, s.id AS skill_id, s.name, s.category AS skill_domain,
+              ps.category, ps.required_level, COALESCE(s.aliases, '{}') AS aliases
+       FROM project_skills ps
+       JOIN skills s ON s.id = ps.skill_id
+       WHERE ps.project_id = ANY($1::uuid[])
+       ORDER BY ps.category ASC, s.name ASC`,
+      [projectIds]
+    );
+    rows = res.rows;
+  } catch (err) {
+    // Fallback if migration 002 columns are not yet applied
+    if (err.code === '42703') {
+      const res = await pool.query(
+        `SELECT ps.project_id, s.id AS skill_id, s.name, s.category AS skill_domain,
+                'primary' AS category, 2 AS required_level, '{}'::text[] AS aliases
+         FROM project_skills ps
+         JOIN skills s ON s.id = ps.skill_id
+         WHERE ps.project_id = ANY($1::uuid[])
+         ORDER BY s.name ASC`,
+        [projectIds]
+      );
+      rows = res.rows;
+    } else {
+      throw err;
+    }
+  }
+
+  const map = new Map();
+  for (const row of rows) {
+    const key = String(row.project_id);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push({
+      skillId: row.skill_id,
+      name: row.name,
+      category: row.category || 'primary',
+      requiredLevel: Number(row.required_level ?? 2),
+      aliases: row.aliases || [],
+    });
+  }
+  return map;
+}
+
+async function syncProjectSkills(client, projectId, skillsInput) {
+  if (!Array.isArray(skillsInput)) return;
+
+  await client.query('DELETE FROM project_skills WHERE project_id = $1', [projectId]);
+
+  for (const item of skillsInput) {
+    const isObj = item && typeof item === 'object';
+    const rawName = isObj ? (item.name || item.skillName) : String(item || '').trim();
+    let skillId = isObj ? (item.skillId || item.skill_id) : null;
+    const category = isObj && String(item.category || '').toLowerCase() === 'secondary' ? 'secondary' : 'primary';
+    const requiredLevel = isObj
+      ? normalizeSkillLevel(item.requiredLevel ?? item.required_level ?? 2)
+      : 2;
+
+    if (!skillId && rawName) {
+      const existing = await client.query('SELECT id FROM skills WHERE LOWER(name) = LOWER($1) LIMIT 1', [rawName]);
+      if (existing.rows.length > 0) {
+        skillId = existing.rows[0].id;
+      } else {
+        const inserted = await client.query(
+          'INSERT INTO skills (name) VALUES ($1) RETURNING id',
+          [rawName]
+        );
+        skillId = inserted.rows[0].id;
+      }
+    }
+
+    if (skillId) {
+      try {
+        await client.query(
+          `INSERT INTO project_skills (project_id, skill_id, category, required_level)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (project_id, skill_id)
+           DO UPDATE SET category = EXCLUDED.category, required_level = EXCLUDED.required_level`,
+          [projectId, skillId, category, requiredLevel]
+        );
+      } catch (err) {
+        if (err.code === '42703') {
+          await client.query(
+            `INSERT INTO project_skills (project_id, skill_id)
+             VALUES ($1, $2)
+             ON CONFLICT (project_id, skill_id) DO NOTHING`,
+            [projectId, skillId]
+          );
+        } else {
+          throw err;
+        }
+      }
+    }
+  }
+}
+
+async function fetchCandidatePool(periodStart, periodEnd, holidays = []) {
+  const empRes = await pool.query(
+    `SELECT e.id, e.user_id, u.name, u.email, e.type, e.designation,
+            COALESCE(e.weekly_hours, 40) AS weekly_hours
+     FROM employees e
+     JOIN users u ON u.id = e.user_id
+     WHERE u.is_active = TRUE
+     ORDER BY u.name ASC`
+  );
+
+  const employees = empRes.rows;
+  if (employees.length === 0) return [];
+
+  const empIds = employees.map((e) => e.id);
+
+  const [skillsRes, allocRes, leaveRes] = await Promise.all([
+    pool.query(
+      `SELECT es.employee_id, es.skill_id, s.name, es.level, es.years
+       FROM employee_skills es
+       JOIN skills s ON s.id = es.skill_id
+       WHERE es.employee_id = ANY($1::uuid[])`,
+      [empIds]
+    ),
+    pool.query(
+      `SELECT * FROM allocations WHERE employee_id = ANY($1::uuid[])`,
+      [empIds]
+    ),
+    pool.query(
+      `SELECT * FROM leaves
+       WHERE employee_id = ANY($1::uuid[])
+         AND status IN ('applied', 'approved')`,
+      [empIds]
+    ),
+  ]);
+
+  const skillsByEmp = new Map();
+  for (const row of skillsRes.rows) {
+    const key = String(row.employee_id);
+    if (!skillsByEmp.has(key)) skillsByEmp.set(key, []);
+    skillsByEmp.get(key).push({
+      skillId: row.skill_id,
+      name: row.name,
+      level: Number(row.level || 0),
+      years: Number(row.years || 0),
+    });
+  }
+
+  const allocsByEmp = new Map();
+  for (const row of allocRes.rows) {
+    const key = String(row.employee_id);
+    if (!allocsByEmp.has(key)) allocsByEmp.set(key, []);
+    allocsByEmp.get(key).push(row);
+  }
+
+  const leavesByEmp = new Map();
+  for (const row of leaveRes.rows) {
+    const key = String(row.employee_id);
+    if (!leavesByEmp.has(key)) leavesByEmp.set(key, []);
+    leavesByEmp.get(key).push(row);
+  }
+
+  return employees.map((emp) => {
+    const key = String(emp.id);
+    const empAllocs = allocsByEmp.get(key) || [];
+    const empLeaves = leavesByEmp.get(key) || [];
+
+    let leaveHours = 0;
+    if (periodStart && periodEnd) {
+      for (const lv of empLeaves) {
+        const lStart = new Date(lv.from_date) > new Date(periodStart) ? lv.from_date : periodStart;
+        const lEnd = new Date(lv.to_date) < new Date(periodEnd) ? lv.to_date : periodEnd;
+        const days = countWorkingDays(lStart, lEnd, holidays);
+        leaveHours += days * (lv.half_day ? 4 : 8);
+      }
+    }
+
+    let freeOnStart = 100;
+    if (periodStart && periodEnd) {
+      const periodSummary = calculatePeriodAllocation({
+        allocations: empAllocs,
+        periodStart,
+        periodEnd,
+        holidays,
+        leaveHours,
+      });
+      freeOnStart = periodSummary.freePercent;
+    } else {
+      const today = new Date().toISOString().slice(0, 10);
+      const currentAlloc = empAllocs.reduce((sum, a) => {
+        if (a.status === 'RELEASED') return sum;
+        const from = String(a.from_date).slice(0, 10);
+        const to = String(a.to_date).slice(0, 10);
+        return today >= from && today <= to ? sum + Number(a.percent || 0) : sum;
+      }, 0);
+      freeOnStart = Math.max(0, 100 - currentAlloc);
+    }
+
+    return {
+      id: emp.id,
+      userId: emp.user_id,
+      name: emp.name,
+      email: emp.email,
+      type: emp.type,
+      designation: emp.designation,
+      weeklyHours: Number(emp.weekly_hours || 40),
+      skills: skillsByEmp.get(key) || [],
+      allocations: empAllocs,
+      freeOnStart,
+    };
+  });
+}
+
+async function fetchMasterSkills() {
+  try {
+    const res = await pool.query('SELECT id, name, category, COALESCE(aliases, \'{}\') AS aliases FROM skills');
+    return res.rows;
+  } catch (err) {
+    if (err.code === '42703') {
+      const res = await pool.query('SELECT id, name, category FROM skills');
+      return res.rows;
+    }
+    throw err;
+  }
+}
+
+async function fetchHolidays() {
+  try {
+    const res = await pool.query('SELECT holiday_date FROM holidays');
+    return res.rows.map((r) => r.holiday_date);
+  } catch (err) {
+    if (err.code === '42P01') return [];
+    throw err;
+  }
+}
 
 const getProjects = async (req, res) => {
-    try {
-        const result = await pool.query('SELECT * FROM projects ORDER BY created_at DESC');
-        res.status(200).json(result.rows);
-    } catch (error) {
-        console.error('Error fetching projects:', error);
-        res.status(500).json({ message: 'Internal server error', error: error.message });
+  const { status, manager_id, client_id } = req.query;
+  try {
+    const conditions = [];
+    const params = [];
+
+    if (status) {
+      params.push(status);
+      conditions.push(`p.status = $${params.length}`);
     }
+    if (manager_id) {
+      params.push(manager_id);
+      conditions.push(`p.manager_id = $${params.length}`);
+    }
+    if (client_id) {
+      params.push(client_id);
+      conditions.push(`p.client_id = $${params.length}`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const projRes = await pool.query(
+      `SELECT p.*, c.name AS client_name, u.name AS manager_name
+       FROM projects p
+       LEFT JOIN clients c ON c.id = p.client_id
+       LEFT JOIN employees e ON e.id = p.manager_id
+       LEFT JOIN users u ON u.id = e.user_id
+       ${whereClause}
+       ORDER BY p.created_at DESC`,
+      params
+    );
+
+    const projects = projRes.rows;
+    if (projects.length === 0) return res.status(200).json([]);
+
+    const projectIds = projects.map((p) => p.id);
+    const [skillsMap, tasksRes, allocsRes, docsRes] = await Promise.all([
+      fetchProjectSkills(projectIds),
+      pool.query('SELECT id, project_id, estimate_hrs, status FROM tasks WHERE project_id = ANY($1::uuid[])', [projectIds]),
+      pool.query('SELECT * FROM allocations WHERE project_id = ANY($1::uuid[])', [projectIds]),
+      pool.query('SELECT id, project_id, type, file_url, uploaded_at FROM documents WHERE project_id = ANY($1::uuid[])', [projectIds]),
+    ]);
+
+    const tasksByProj = new Map();
+    for (const t of tasksRes.rows) {
+      const k = String(t.project_id);
+      if (!tasksByProj.has(k)) tasksByProj.set(k, []);
+      tasksByProj.get(k).push(t);
+    }
+
+    const allocsByProj = new Map();
+    for (const a of allocsRes.rows) {
+      const k = String(a.project_id);
+      if (!allocsByProj.has(k)) allocsByProj.set(k, []);
+      allocsByProj.get(k).push(a);
+    }
+
+    const docsByProj = new Map();
+    for (const d of docsRes.rows) {
+      const k = String(d.project_id);
+      if (!docsByProj.has(k)) docsByProj.set(k, []);
+      docsByProj.get(k).push({
+        id: d.id,
+        type: d.type,
+        name: d.file_url,
+        url: d.file_url,
+        uploadedAt: d.uploaded_at,
+      });
+    }
+
+    const enriched = projects.map((p) => {
+      const k = String(p.id);
+      const skillDetails = skillsMap.get(k) || [];
+      const metrics = computeProjectMetrics(p, tasksByProj.get(k) || [], allocsByProj.get(k) || []);
+      return {
+        ...p,
+        ...metrics,
+        technologies: skillDetails.map((s) => s.name),
+        skills: skillDetails,
+        documents: docsByProj.get(k) || [],
+      };
+    });
+
+    return res.status(200).json(enriched);
+  } catch (error) {
+    console.error('Error fetching projects:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+};
+
+const getProjectById = async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+  try {
+    const projRes = await pool.query(
+      `SELECT p.*, c.name AS client_name, u.name AS manager_name
+       FROM projects p
+       LEFT JOIN clients c ON c.id = p.client_id
+       LEFT JOIN employees e ON e.id = p.manager_id
+       LEFT JOIN users u ON u.id = e.user_id
+       WHERE p.id = $1`,
+      [id]
+    );
+    if (projRes.rows.length === 0) {
+      return res.status(404).json({ message: 'Project not found' });
+    }
+    const project = projRes.rows[0];
+    const [skillsMap, tasksRes, allocsRes, docsRes] = await Promise.all([
+      fetchProjectSkills([id]),
+      pool.query('SELECT * FROM tasks WHERE project_id = $1 ORDER BY created_at DESC', [id]),
+      pool.query(
+        `SELECT a.*, u.name AS employee_name
+         FROM allocations a
+         JOIN employees e ON e.id = a.employee_id
+         JOIN users u ON u.id = e.user_id
+         WHERE a.project_id = $1
+         ORDER BY a.from_date ASC`,
+        [id]
+      ),
+      pool.query('SELECT * FROM documents WHERE project_id = $1 ORDER BY uploaded_at DESC', [id]),
+    ]);
+
+    const skillDetails = skillsMap.get(String(id)) || [];
+    const metrics = computeProjectMetrics(project, tasksRes.rows, allocsRes.rows);
+
+    return res.status(200).json({
+      ...project,
+      ...metrics,
+      technologies: skillDetails.map((s) => s.name),
+      skills: skillDetails,
+      tasks: tasksRes.rows,
+      allocations: allocsRes.rows,
+      documents: docsRes.rows.map((d) => ({
+        id: d.id,
+        type: d.type,
+        name: d.file_url,
+        url: d.file_url,
+        uploadedAt: d.uploaded_at,
+      })),
+    });
+  } catch (error) {
+    console.error('Error fetching project detail:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
 };
 
 const createProject = async (req, res) => {
-    const { name, description, status } = req.body;
-    try {
-        const result = await pool.query(
-            'INSERT INTO projects (name, description, status) VALUES ($1, $2, $3) RETURNING *',
-            [name, description, status || 'active']
+  const {
+    name,
+    client_id,
+    clientId,
+    clientName,
+    domain,
+    description,
+    start_date,
+    startDate,
+    due_date,
+    dueDate,
+    budget,
+    status,
+    manager_id,
+    managerId,
+    skills,
+    technologies,
+  } = req.body;
+
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ message: 'Project name is required' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    let resolvedClientId = client_id || clientId || null;
+    if (!resolvedClientId && clientName) {
+      const existingClient = await client.query(
+        'SELECT id FROM clients WHERE LOWER(name) = LOWER($1) LIMIT 1',
+        [clientName]
+      );
+      if (existingClient.rows.length > 0) {
+        resolvedClientId = existingClient.rows[0].id;
+      } else {
+        const newClient = await client.query(
+          'INSERT INTO clients (name) VALUES ($1) RETURNING id',
+          [clientName]
         );
-        res.status(201).json({ message: 'Project created successfully', project: result.rows[0] });
-    } catch (error) {
-        console.error('Error creating project:', error);
-        res.status(500).json({ message: 'Internal server error', error: error.message });
+        resolvedClientId = newClient.rows[0].id;
+      }
     }
+
+    const result = await client.query(
+      `INSERT INTO projects (client_id, name, domain, description, start_date, due_date, budget, status, manager_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING *`,
+      [
+        resolvedClientId,
+        String(name).trim(),
+        domain || null,
+        description || null,
+        start_date || startDate || null,
+        due_date || dueDate || null,
+        budget || null,
+        status || 'new',
+        manager_id || managerId || null,
+        req.user?.id || null,
+      ]
+    );
+
+    const project = result.rows[0];
+    const skillInput = skills || technologies;
+    if (Array.isArray(skillInput) && skillInput.length > 0) {
+      await syncProjectSkills(client, project.id, skillInput);
+    }
+
+    await client.query('COMMIT');
+
+    const skillsMap = await fetchProjectSkills([project.id]);
+    const skillDetails = skillsMap.get(String(project.id)) || [];
+
+    return res.status(201).json({
+      message: 'Project created successfully',
+      project: {
+        ...project,
+        technologies: skillDetails.map((s) => s.name),
+        skills: skillDetails,
+      },
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Error creating project:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  } finally {
+    client.release();
+  }
 };
 
 const updateProject = async (req, res) => {
-    const { id } = req.params;
-    const { name, description, status } = req.body;
-    try {
-        const result = await pool.query(
-            'UPDATE projects SET name = COALESCE($1, name), description = COALESCE($2, description), status = COALESCE($3, status), updated_at = CURRENT_TIMESTAMP WHERE id = $4 RETURNING *',
-            [name, description, status, id]
-        );
-        if (result.rows.length === 0) return res.status(404).json({ message: 'Project not found' });
-        res.status(200).json({ message: 'Project updated successfully', project: result.rows[0] });
-    } catch (error) {
-        console.error('Error updating project:', error);
-        res.status(500).json({ message: 'Internal server error', error: error.message });
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+
+  const {
+    name,
+    client_id,
+    clientId,
+    domain,
+    description,
+    start_date,
+    startDate,
+    due_date,
+    dueDate,
+    budget,
+    status,
+    manager_id,
+    managerId,
+    skills,
+    technologies,
+  } = req.body;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const result = await client.query(
+      `UPDATE projects
+       SET name = COALESCE($1, name),
+           client_id = COALESCE($2, client_id),
+           domain = COALESCE($3, domain),
+           description = COALESCE($4, description),
+           start_date = COALESCE($5, start_date),
+           due_date = COALESCE($6, due_date),
+           budget = COALESCE($7, budget),
+           status = COALESCE($8, status),
+           manager_id = COALESCE($9, manager_id),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $10
+       RETURNING *`,
+      [
+        name ?? null,
+        client_id ?? clientId ?? null,
+        domain ?? null,
+        description ?? null,
+        start_date ?? startDate ?? null,
+        due_date ?? dueDate ?? null,
+        budget ?? null,
+        status ?? null,
+        manager_id ?? managerId ?? null,
+        id,
+      ]
+    );
+
+    if (result.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Project not found' });
     }
+
+    const skillInput = skills || technologies;
+    if (Array.isArray(skillInput)) {
+      await syncProjectSkills(client, id, skillInput);
+    }
+
+    await client.query('COMMIT');
+    const skillsMap = await fetchProjectSkills([id]);
+    const skillDetails = skillsMap.get(String(id)) || [];
+
+    return res.status(200).json({
+      message: 'Project updated successfully',
+      project: {
+        ...result.rows[0],
+        technologies: skillDetails.map((s) => s.name),
+        skills: skillDetails,
+      },
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Error updating project:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  } finally {
+    client.release();
+  }
 };
 
 const deleteProject = async (req, res) => {
-    const { id } = req.params;
-    try {
-        const result = await pool.query('DELETE FROM projects WHERE id = $1 RETURNING *', [id]);
-        if (result.rows.length === 0) return res.status(404).json({ message: 'Project not found' });
-        res.status(200).json({ message: 'Project deleted successfully' });
-    } catch (error) {
-        console.error('Error deleting project:', error);
-        res.status(500).json({ message: 'Internal server error', error: error.message });
-    }
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+  try {
+    const result = await pool.query('DELETE FROM projects WHERE id = $1 RETURNING *', [id]);
+    if (result.rows.length === 0) return res.status(404).json({ message: 'Project not found' });
+    return res.status(200).json({ message: 'Project deleted successfully' });
+  } catch (error) {
+    console.error('Error deleting project:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
 };
 
-module.exports = { getProjects, createProject, updateProject, deleteProject };
+const getProjectTasks = async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+  try {
+    const result = await pool.query(
+      `SELECT t.*, u.name AS assignee_name
+       FROM tasks t
+       LEFT JOIN employees e ON e.id = t.assignee_id
+       LEFT JOIN users u ON u.id = e.user_id
+       WHERE t.project_id = $1
+       ORDER BY t.created_at DESC`,
+      [id]
+    );
+    return res.status(200).json(result.rows);
+  } catch (error) {
+    console.error('Error fetching project tasks:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+};
+
+const getProjectMatches = async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+  const requestedPercent = Number(req.query.requestedPercent ?? req.query.percent ?? 0);
+  const fromDateQuery = req.query.fromDate || req.query.from_date || null;
+  const toDateQuery = req.query.toDate || req.query.to_date || null;
+
+  try {
+    const projRes = await pool.query('SELECT * FROM projects WHERE id = $1', [id]);
+    if (projRes.rows.length === 0) {
+      return res.status(404).json({ message: 'Project not found' });
+    }
+    const project = projRes.rows[0];
+    const periodStart = fromDateQuery || project.start_date;
+    const periodEnd = toDateQuery || project.due_date;
+
+    const [skillsMap, masterSkills, holidays] = await Promise.all([
+      fetchProjectSkills([id]),
+      fetchMasterSkills(),
+      fetchHolidays(),
+    ]);
+
+    const requirements = skillsMap.get(String(id)) || [];
+    const candidates = await fetchCandidatePool(periodStart, periodEnd, holidays);
+
+    const matches = rankProjectCandidates(requirements, candidates, {
+      masterSkills,
+      requestedPercent,
+    });
+
+    return res.status(200).json(matches);
+  } catch (error) {
+    console.error('Error computing project matches:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+};
+
+const previewSkillMatches = async (req, res) => {
+  const {
+    requirements = [],
+    candidates: inlineCandidates = null,
+    requestedPercent = 0,
+    fromDate = null,
+    toDate = null,
+  } = req.body || {};
+
+  try {
+    let candidates = inlineCandidates;
+    let masterSkills = [];
+
+    if (!Array.isArray(candidates)) {
+      const [poolCandidates, dbSkills, holidays] = await Promise.all([
+        fetchCandidatePool(fromDate, toDate, []),
+        fetchMasterSkills(),
+        fetchHolidays(),
+      ]);
+      candidates = poolCandidates;
+      masterSkills = dbSkills;
+      if (holidays.length > 0 && fromDate && toDate) {
+        candidates = await fetchCandidatePool(fromDate, toDate, holidays);
+      }
+    }
+
+    const matches = rankProjectCandidates(requirements, candidates, {
+      masterSkills,
+      requestedPercent,
+    });
+
+    return res.status(200).json({
+      requirements,
+      matches,
+    });
+  } catch (error) {
+    console.error('Error previewing skill matches:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+};
+
+const getProjectStaffing = async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+  try {
+    const projRes = await pool.query('SELECT * FROM projects WHERE id = $1', [id]);
+    if (projRes.rows.length === 0) {
+      return res.status(404).json({ message: 'Project not found' });
+    }
+    const project = projRes.rows[0];
+    const [skillsMap, holidays] = await Promise.all([
+      fetchProjectSkills([id]),
+      fetchHolidays(),
+    ]);
+    const requirements = skillsMap.get(String(id)) || [];
+    const candidates = await fetchCandidatePool(project.start_date, project.due_date, holidays);
+
+    const staffing = requirements.map((reqSkill) => {
+      const matched = candidates.filter((cand) =>
+        (cand.skills || []).some(
+          (s) =>
+            (reqSkill.skillId && String(s.skillId) === String(reqSkill.skillId)) ||
+            String(s.name).toLowerCase() === String(reqSkill.name).toLowerCase()
+        ) && Number(s.level ?? 0) >= 0
+      );
+      const qualified = candidates.filter((cand) =>
+        (cand.skills || []).some(
+          (s) =>
+            ((reqSkill.skillId && String(s.skillId) === String(reqSkill.skillId)) ||
+              String(s.name).toLowerCase() === String(reqSkill.name).toLowerCase()) &&
+            Number(s.level || 0) >= Number(reqSkill.requiredLevel || 1)
+        )
+      );
+      const activePool = qualified.length > 0 ? qualified : matched;
+      const freeCount = activePool.filter((c) => c.freeOnStart > 0).length;
+
+      return {
+        skill: reqSkill.name,
+        category: reqSkill.category,
+        requiredLevel: reqSkill.requiredLevel,
+        coveredBy: activePool.map((c) => c.name),
+        freeCount,
+        status: activePool.length > 0 ? 'Covered' : 'Gap',
+      };
+    });
+
+    return res.status(200).json(staffing);
+  } catch (error) {
+    console.error('Error fetching project staffing:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+};
+
+const addProjectDocument = async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+  const { type = 'Other', file_url, url, name } = req.body || {};
+  const resolvedUrl = file_url || url || name;
+
+  if (!resolvedUrl) {
+    return res.status(400).json({ message: 'Document file_url or name is required' });
+  }
+
+  try {
+    const result = await pool.query(
+      `INSERT INTO documents (project_id, type, file_url, uploaded_by)
+       VALUES ($1, $2, $3, $4)
+       RETURNING *`,
+      [id, type, resolvedUrl, req.user?.id || null]
+    );
+    const doc = result.rows[0];
+    return res.status(201).json({
+      id: doc.id,
+      type: doc.type,
+      name: doc.file_url,
+      url: doc.file_url,
+      uploadedAt: doc.uploaded_at,
+    });
+  } catch (error) {
+    console.error('Error adding project document:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+};
+
+module.exports = {
+  getProjects,
+  getProjectById,
+  createProject,
+  updateProject,
+  deleteProject,
+  getProjectTasks,
+  getProjectMatches,
+  previewSkillMatches,
+  getProjectStaffing,
+  addProjectDocument,
+};

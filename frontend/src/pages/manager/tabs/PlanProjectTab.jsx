@@ -333,8 +333,40 @@ export function PlanProjectTab({
     {
       field: 'skillMatch',
       headerName: 'Skill Match %',
-      minWidth: 160,
-      renderCell: (row) => <ProgressCell percent={row.skillMatch} />,
+      minWidth: 185,
+      renderCell: (row) => (
+        <Box>
+          <ProgressCell percent={row.skillMatch} />
+          {row.primaryMatch !== undefined && (
+            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.25 }}>
+              Primary {row.primaryMatch}%
+              {row.secondaryMatch !== null && row.secondaryMatch !== undefined
+                ? ` · Secondary ${row.secondaryMatch}%`
+                : ' · Primary only'}
+            </Typography>
+          )}
+        </Box>
+      ),
+    },
+    {
+      field: 'decision',
+      headerName: 'Eligibility',
+      minWidth: 140,
+      renderCell: (row) => {
+        const decision = row.finalDecision || row.decision;
+        if (!decision) return <StatusChip label="Eligible" tone="success" />;
+        const tone =
+          decision === 'eligible'
+            ? 'success'
+            : decision === 'conditional' || decision === 'capacity_warning'
+            ? 'warning'
+            : 'danger';
+        const label =
+          decision === 'capacity_warning'
+            ? 'Capacity Warning'
+            : row.decisionLabel || (decision === 'eligible' ? 'Eligible' : decision === 'conditional' ? 'Conditional' : 'Not eligible');
+        return <StatusChip label={label} tone={tone} />;
+      },
     },
     {
       field: 'freeOnStart',
@@ -623,6 +655,18 @@ export function PlanProjectTab({
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             Assign <strong>{selectedPerson?.name}</strong> to project <strong>{project?.name || 'BMC Control-M'}</strong>. Total commitment cannot exceed 100% on any day.
           </Typography>
+
+          {selectedPerson?.decision === 'conditional' && (
+            <Alert severity="warning" sx={{ mb: 2, borderRadius: 2 }}>
+              Conditional match (Primary {selectedPerson.primaryMatch}%, Secondary {selectedPerson.secondaryMatch}% &lt; 50%). Manager review / training support recommended.
+            </Alert>
+          )}
+
+          {selectedPerson?.decision === 'not_eligible' && (
+            <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>
+              Not eligible by skill check (Primary {selectedPerson.primaryMatch}% &lt; 80% minimum).
+            </Alert>
+          )}
 
           {allocError && (
             <Alert severity="error" sx={{ mb: 2.5, borderRadius: 2 }}>

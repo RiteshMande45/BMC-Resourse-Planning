@@ -184,6 +184,7 @@ export function LoginPage() {
               disabled={submitting}
               sx={{ mb: 2.5 }}
               placeholder="e.g. employee@test.com"
+              InputLabelProps={{ shrink: true }}
             />
 
             <TextField
@@ -195,6 +196,8 @@ export function LoginPage() {
               onChange={(e) => setPassword(e.target.value)}
               disabled={submitting}
               sx={{ mb: 3 }}
+              placeholder="Enter your password"
+              InputLabelProps={{ shrink: true }}
               InputProps={{
                 endAdornment: (
                   <InputAdornment position="end">

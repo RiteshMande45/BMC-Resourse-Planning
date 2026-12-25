@@ -2,7 +2,10 @@ import { axiosClient } from '../axiosClient';
 import { ENDPOINTS } from '../endpoints';
 import { mockDelay } from '../../mocks';
 import { MOCK_EMPLOYEES } from '../../mocks/employees';
+import { MOCK_ALLOCATIONS } from '../../mocks/allocations';
+import { MOCK_LEAVES } from '../../mocks/leaves';
 import { getManagedEmployees } from '../../utils/userStore';
+import { calculatePeriodAllocation, countWorkingDays } from '../../utils/calculations';
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 
@@ -64,37 +67,92 @@ export async function getEmployeeById(id) {
  */
 export async function getEmployeeAvailability(weeks = 8) {
   if (USE_MOCK) {
-    const weekLabels = [
-      'W1',
-      'W2',
-      'W3',
-      'W4',
-      'W1',
-      'W2',
-      'W3',
-      'W4',
-    ].slice(0, weeks);
-
+    const weekLabels = ['W1', 'W2', 'W3', 'W4', 'W1', 'W2', 'W3', 'W4'].slice(0, weeks);
     const monthGroups = [
-      { label: 'Nov 2026', span: 4 },
-      { label: 'Dec 2026', span: 4 },
+      { label: 'Nov 2026', span: Math.min(4, weeks) },
+      ...(weeks > 4 ? [{ label: 'Dec 2026', span: weeks - 4 }] : []),
     ];
 
-    const people = [
-      { name: 'S. Iyer', designation: 'Developer', weeks: [0, 0, 0, 0, 50, 50, 50, 50], leaveWeek: 1 },
-      { name: 'K. Desai', designation: 'Developer', weeks: [0, 0, 0, 0, 0, 0, 0, 0] },
-      { name: 'A. Rao', designation: 'Developer', weeks: [40, 40, 40, 40, 40, 40, 40, 40], leaveWeek: 3 },
-      { name: 'P. Nair', designation: 'QA', weeks: [60, 60, 60, 60, 60, 60, 60, 60] },
-      { name: 'R. Joshi', designation: 'Developer', weeks: [80, 80, 80, 80, 80, 80, 80, 80] },
-      { name: 'Test Employee', designation: 'Developer', weeks: [100, 100, 100, 100, 100, 100, 100, 100] },
-      { name: 'Ananya Sharma', designation: 'Frontend Lead', weeks: [110, 110, 110, 110, 110, 110, 110, 110] }, // > 100%
-      { name: 'Sneha Patel', designation: 'Database Architect', weeks: [110, 110, 110, 110, 110, 110, 110, 110] }, // > 100%
-    ];
+    const startMonday = new Date(Date.UTC(2026, 10, 2)); // 2026-11-02 (Mon)
+    const featuredIds = ['emp-iyer', 'emp-desai', 'emp-rao', 'emp-nair', 'emp-joshi', 'emp-4', 'emp-8', 'emp-10'];
+    const allEmps = getManagedEmployees();
+    const targetEmps = featuredIds
+      .map((id) => allEmps.find((e) => e.id === id))
+      .filter(Boolean);
+
+    const people = targetEmps.map((emp) => {
+      const empAllocs = MOCK_ALLOCATIONS.filter(
+        (a) => (a.employeeId || a.employee_id) === emp.id && a.status !== 'RELEASED'
+      );
+      const empLeaves = MOCK_LEAVES.filter(
+        (lv) => lv.employeeId === emp.id && (lv.status === 'approved' || lv.status === 'applied')
+      );
+
+      let firstLeaveWeek = null;
+      const weekPcts = [];
+
+      for (let w = 0; w < weeks; w += 1) {
+        const ws = new Date(startMonday);
+        ws.setUTCDate(ws.getUTCDate() + w * 7);
+        const we = new Date(ws);
+        we.setUTCDate(we.getUTCDate() + 6);
+        const wsIso = ws.toISOString().slice(0, 10);
+        const weIso = we.toISOString().slice(0, 10);
+
+        let leaveHours = 0;
+        for (const lv of empLeaves) {
+          const lStart = lv.fromDate > wsIso ? lv.fromDate : wsIso;
+          const lEnd = lv.toDate < weIso ? lv.toDate : weIso;
+          const days = countWorkingDays(lStart, lEnd);
+          if (days > 0) {
+            leaveHours += days * (lv.halfDay ? 4 : 8);
+            if (firstLeaveWeek === null) firstLeaveWeek = w + 1;
+          }
+        }
+
+        const summary = calculatePeriodAllocation({
+          allocations: empAllocs,
+          periodStart: wsIso,
+          periodEnd: weIso,
+          leaveHours,
+          hoursPerDay: Number(emp.weeklyHours || 40) / 5,
+        });
+
+        weekPcts.push(Math.round(summary.totalPercent));
+      }
+
+      return {
+        id: emp.id,
+        name: emp.name,
+        designation: emp.designation,
+        weeks: weekPcts,
+        leaveWeek: firstLeaveWeek,
+      };
+    });
 
     return mockDelay({ weekLabels, monthGroups, people });
   }
 
   const { data } = await axiosClient.get(ENDPOINTS.employees.availability('all'), { params: { weeks } });
+  return data;
+}
+
+export async function getEmployeeAvailabilityDetail(employeeId, params = {}) {
+  if (USE_MOCK) {
+    const emp = getManagedEmployees().find((e) => e.id === employeeId);
+    const empAllocs = MOCK_ALLOCATIONS.filter(
+      (a) => (a.employeeId || a.employee_id) === employeeId && a.status !== 'RELEASED'
+    );
+    const periodSummary = calculatePeriodAllocation({
+      allocations: empAllocs,
+      periodStart: params.periodStart || '2026-11-02',
+      periodEnd: params.periodEnd || '2026-11-08',
+      leaveHours: Number(params.leaveHours || 0),
+      hoursPerDay: Number(emp?.weeklyHours || 40) / 5,
+    });
+    return mockDelay({ employee: emp, periodSummary });
+  }
+  const { data } = await axiosClient.get(ENDPOINTS.employees.availability(employeeId), { params });
   return data;
 }
 

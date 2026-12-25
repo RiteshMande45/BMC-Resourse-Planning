@@ -19,6 +19,13 @@ export const MOCK_PROJECTS = [
     timePercent: 58,
     health: 'on_track',
     technologies: ['Control-M', 'Python', 'React', 'PostgreSQL', 'AWS'],
+    skillRequirements: [
+      { name: 'Control-M', category: 'primary', requiredLevel: 3 },
+      { name: 'Python', category: 'primary', requiredLevel: 3 },
+      { name: 'PostgreSQL', category: 'primary', requiredLevel: 2 },
+      { name: 'React', category: 'secondary', requiredLevel: 2 },
+      { name: 'AWS', category: 'secondary', requiredLevel: 2 },
+    ],
     description: 'Workload automation and migration platform for enterprise clients.',
     documents: [
       { id: 'doc-1', type: 'PRD', name: 'BMC_ControlM_PRD_v2.pdf', url: '#' },
