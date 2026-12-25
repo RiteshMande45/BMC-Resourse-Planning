@@ -7,6 +7,7 @@ const authRoutes = require('./routes/authRoutes');
 const projectRoutes = require('./routes/projectRoutes');
 const taskRoutes = require('./routes/taskRoutes');
 const allocationRoutes = require('./routes/allocationRoutes');
+const employeeRoutes = require('./routes/employeeRoutes');
 
 const app = express();
 
@@ -20,9 +21,19 @@ app.use('/api/auth', authRoutes);
 app.use('/api/projects', projectRoutes);
 app.use('/api/tasks', taskRoutes);
 app.use('/api/allocations', allocationRoutes);
+app.use('/api/employees', employeeRoutes);
 
 app.get('/', (req, res) => {
    res.json({ message: 'BMC Resource Planning API is running successfully!' });
+});
+
+app.get('/health', (req, res) => {
+   res.json({
+      status: 'healthy',
+      service: 'BMC Resource Planning API',
+      timestamp: new Date().toISOString(),
+      uptime: Math.floor(process.uptime()) + 's',
+   });
 });
 
 app.use((req, res, next) => {

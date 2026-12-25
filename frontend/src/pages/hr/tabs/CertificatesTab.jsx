@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
-import Link from '@mui/material/Link';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { SectionCard } from '../../../components/common/SectionCard';
 import { DataTable } from '../../../components/common/DataTable';
 import { StatusChip } from '../../../components/common/StatusChip';
 import { NoteDialog } from '../../../components/common/NoteDialog';
+import { DocumentPreviewModal } from '../../../components/common/DocumentPreviewModal';
 import { verifyCertificate, rejectCertificate } from '../../../api/services/hrService';
 import { useNotification } from '../../../context/NotificationContext';
 
@@ -14,6 +15,7 @@ export function CertificatesTab({ certificates = [], onRefresh }) {
   const { showNotification } = useNotification();
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [selectedCert, setSelectedCert] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   const handleVerify = async (id) => {
     try {
@@ -57,11 +59,24 @@ export function CertificatesTab({ certificates = [], onRefresh }) {
     {
       field: 'fileUrl',
       headerName: 'Document',
-      minWidth: 110,
-      renderCell: () => (
-        <Link href="#" underline="hover" onClick={(e) => e.preventDefault()}>
+      minWidth: 130,
+      renderCell: (row) => (
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<VisibilityOutlinedIcon fontSize="small" />}
+          onClick={() =>
+            setPreviewDoc({
+              name: row.fileName || `${row.title}.pdf`,
+              url: row.fileUrl || '#',
+              mimeType: row.mimeType || 'application/pdf',
+              type: 'Certificate',
+            })
+          }
+          sx={{ fontSize: '0.75rem', py: 0.35, px: 1.25 }}
+        >
           View Doc
-        </Link>
+        </Button>
       ),
     },
     {
@@ -117,6 +132,12 @@ export function CertificatesTab({ certificates = [], onRefresh }) {
         confirmColor="error"
         onClose={() => setRejectDialogOpen(false)}
         onSubmit={handleConfirmReject}
+      />
+
+      <DocumentPreviewModal
+        open={Boolean(previewDoc)}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
       />
     </SectionCard>
   );

@@ -18,6 +18,7 @@ export const ENDPOINTS = {
     update: (id) => `/projects/${id}`,
     documents: (id) => `/projects/${id}/documents`,
     matches: (id) => `/projects/${id}/matches`,
+    matchPreview: '/projects/match-preview',
     staffing: (id) => `/projects/${id}/staffing`,
     tasks: (id) => `/projects/${id}/tasks`,
   },
@@ -35,12 +36,14 @@ export const ENDPOINTS = {
     update: (id) => `/allocations/${id}`,
     delete: (id) => `/allocations/${id}`,
     list: '/allocations',
+    calculate: '/allocations/calculate',
   },
 
   // Tasks & Timesheets
   tasks: {
     detail: (id) => `/tasks/${id}`,
     update: (id) => `/tasks/${id}`,
+    delete: (id) => `/tasks/${id}`,
     subtasks: (id) => `/tasks/${id}/subtasks`,
   },
   timeEntries: {

@@ -11,6 +11,19 @@ import {
   deliveryScore,
   matchScore,
   timesheetCompliance,
+  workloadPercent,
+  actualUtilisationPercent,
+  taskCompletionPercent,
+  isOverallocated,
+  plannedHours,
+  projectUtilisationPercent,
+  totalAllocationPercent,
+  freeCapacityPercent,
+  calculateSkillMatchScore,
+  normalizeSkillName,
+  countWorkingDays,
+  calculateTaskLoad,
+  calculatePeriodAllocation,
 } from './calculations';
 
 describe('PRD Calculations (src/utils/calculations.js)', () => {
@@ -105,6 +118,132 @@ describe('PRD Calculations (src/utils/calculations.js)', () => {
 
   it('timesheetCompliance calculates days logged ratio', () => {
     expect(timesheetCompliance(4, 5)).toBe(0.8);
+  });
+
+  it('workloadPercent calculates remaining estimated open hours divided by available hours', () => {
+    expect(workloadPercent(30, 40)).toBe(75);
+    expect(workloadPercent(50, 40)).toBe(125);
+    expect(workloadPercent(20, 0)).toBe(0);
+  });
+
+  it('actualUtilisationPercent calculates approved timesheet hours divided by available hours', () => {
+    expect(actualUtilisationPercent(32, 40)).toBe(80);
+    expect(actualUtilisationPercent(44, 40)).toBe(110);
+    expect(actualUtilisationPercent(10, 0)).toBe(0);
+  });
+
+  it('taskCompletionPercent calculates estimated hours of done tasks over total', () => {
+    expect(taskCompletionPercent(30, 60)).toBe(50);
+    expect(taskCompletionPercent(40, 40)).toBe(100);
+    expect(taskCompletionPercent(0, 0)).toBe(0);
+  });
+
+  it('isOverallocated flags anyone above 100%', () => {
+    expect(isOverallocated(105, 80)).toBe(true);
+    expect(isOverallocated(80, 110)).toBe(true);
+    expect(isOverallocated(95, 100)).toBe(false);
+  });
+
+  it('plannedHours calculates availableHours * allocation %', () => {
+    // 40 hours available * 50% = 20 hours
+    expect(plannedHours(40, 50)).toBe(20);
+    // 32 hours available * 60% = 19.2 hours
+    expect(plannedHours(32, 60)).toBe(19.2);
+    // 0 available hours
+    expect(plannedHours(0, 50)).toBe(0);
+  });
+
+  it('projectUtilisationPercent calculates approvedHours / plannedHours * 100', () => {
+    // 20 approved hours / 20 planned hours = 100%
+    expect(projectUtilisationPercent(20, 20)).toBe(100);
+    // 15 approved hours / 20 planned hours = 75%
+    expect(projectUtilisationPercent(15, 20)).toBe(75);
+    // 25 approved hours / 20 planned hours = 125% (over-utilised)
+    expect(projectUtilisationPercent(25, 20)).toBe(125);
+    // 0 planned hours
+    expect(projectUtilisationPercent(10, 0)).toBe(0);
+  });
+
+  it('totalAllocationPercent sums active allocation percentages', () => {
+    const allocs = [
+      { projectId: 'p1', percent: 60, status: 'ACTIVE' },
+      { projectId: 'p2', percent: 40, status: 'ACTIVE' },
+      { projectId: 'p3', percent: 20, status: 'RELEASED' }, // should not be counted
+    ];
+    expect(totalAllocationPercent(allocs)).toBe(100);
+  });
+
+  it('freeCapacityPercent calculates 100 - totalAllocation clamped at 0', () => {
+    expect(freeCapacityPercent(60)).toBe(40);
+    expect(freeCapacityPercent(100)).toBe(0);
+    expect(freeCapacityPercent(120)).toBe(0);
+  });
+
+  it('calculateSkillMatchScore matches Document 1 worked example (R1, R2, R3) and aliases', () => {
+    const reqs = [
+      { name: 'Java', category: 'primary', requiredLevel: 3 },
+      { name: 'Spring Boot', category: 'primary', requiredLevel: 3 },
+      { name: 'SQL', category: 'primary', requiredLevel: 2 },
+      { name: 'React', category: 'secondary', requiredLevel: 2 },
+      { name: 'AWS', category: 'secondary', requiredLevel: 2 },
+    ];
+    const r1 = calculateSkillMatchScore(reqs, [
+      { name: 'Java', level: 3 },
+      { name: 'SpringBoot', level: 2 },
+      { name: 'SQL', level: 2 },
+      { name: 'ReactJS', level: 1 },
+      { name: 'AWS', level: 2 },
+    ]);
+    expect(normalizeSkillName('ReactJS')).toBe('react');
+    expect(r1.primaryMatch).toBe(88.9);
+    expect(r1.secondaryMatch).toBe(75);
+    expect(r1.overallScore).toBe(86.1);
+    expect(r1.decision).toBe('eligible');
+
+    const r2 = calculateSkillMatchScore(reqs, [
+      { name: 'Java', level: 3 },
+      { name: 'Spring Boot', level: 3 },
+      { name: 'SQL', level: 1 },
+    ]);
+    expect(r2.decision).toBe('conditional');
+
+    const r3 = calculateSkillMatchScore(reqs, [
+      { name: 'Java', level: 2 },
+      { name: 'Spring Boot', level: 1 },
+      { name: 'SQL', level: 2 },
+      { name: 'React', level: 2 },
+      { name: 'AWS', level: 2 },
+    ]);
+    expect(r3.decision).toBe('not_eligible');
+  });
+
+  it('calculatePeriodAllocation matches Document 2 multi-project worked example and leave deduction', () => {
+    expect(countWorkingDays('2026-11-02', '2026-12-01')).toBe(22);
+    const loadA = calculateTaskLoad({ startDate: '2026-11-02', endDate: '2026-12-01', estimatedHours: 8 });
+    expect(loadA.taskPercent).toBe(4.55);
+
+    const week1 = calculatePeriodAllocation({
+      tasks: [
+        { projectName: 'A', startDate: '2026-11-02', endDate: '2026-12-01', estimatedHours: 8 },
+        { projectName: 'B', startDate: '2026-11-02', endDate: '2026-11-06', estimatedHours: 8 },
+        { projectName: 'C', startDate: '2026-11-02', endDate: '2026-11-13', estimatedHours: 20 },
+      ],
+      periodStart: '2026-11-02',
+      periodEnd: '2026-11-08',
+    });
+    expect(week1.totalHours).toBe(19.82);
+    expect(week1.totalPercent).toBe(49.55);
+    expect(week1.freeHours).toBe(20.18);
+    expect(week1.status).toBe('under_allocated');
+
+    const leaveWeek = calculatePeriodAllocation({
+      tasks: [{ projectName: 'B', startDate: '2026-11-02', endDate: '2026-11-06', estimatedHours: 8 }],
+      periodStart: '2026-11-02',
+      periodEnd: '2026-11-06',
+      leaveHours: 8,
+    });
+    expect(leaveWeek.capacityHours).toBe(32);
+    expect(leaveWeek.totalPercent).toBe(25);
   });
 });
 

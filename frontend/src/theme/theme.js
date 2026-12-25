@@ -177,6 +177,20 @@ export function getAppTheme(mode = 'light') {
           },
         },
       },
+      MuiOutlinedInput: {
+        styleOverrides: {
+          root: {
+            borderRadius: 10,
+            '& input:-webkit-autofill, & input:-webkit-autofill:hover, & input:-webkit-autofill:focus, & input:-webkit-autofill:active': {
+              WebkitBoxShadow: `0 0 0 1000px ${isDark ? THEME_COLORS.cardBgDark : THEME_COLORS.cardBgLight} inset`,
+              WebkitTextFillColor: isDark ? THEME_COLORS.textPrimaryDark : THEME_COLORS.textPrimaryLight,
+              caretColor: isDark ? THEME_COLORS.textPrimaryDark : THEME_COLORS.textPrimaryLight,
+              borderRadius: 'inherit',
+              transition: 'background-color 9999s ease-out 0s',
+            },
+          },
+        },
+      },
     },
   });
 }

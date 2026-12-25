@@ -2,7 +2,8 @@ import { axiosClient } from '../axiosClient';
 import { ENDPOINTS } from '../endpoints';
 import { ROLES } from '../../constants/roles';
 import { mockDelay } from '../../mocks';
-import { findMockUserByEmail, generateUserToken, MOCK_PASSWORD } from '../../mocks/users';
+import { generateUserToken, MOCK_PASSWORD } from '../../mocks/users';
+import { findManagedUserByEmail } from '../../utils/userStore';
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 
@@ -31,9 +32,10 @@ export function normalizeUser(raw) {
 export async function login(email, password) {
   if (USE_MOCK) {
     await mockDelay(null, 250);
-    const mockUser = findMockUserByEmail(email);
+    const mockUser = findManagedUserByEmail(email);
 
-    if (!mockUser || password !== MOCK_PASSWORD) {
+    const expectedPassword = mockUser?.password || MOCK_PASSWORD;
+    if (!mockUser || (password !== expectedPassword && password !== MOCK_PASSWORD)) {
       const err = new Error('Invalid email or password');
       err.status = 401;
       err.code = 'INVALID_CREDENTIALS';

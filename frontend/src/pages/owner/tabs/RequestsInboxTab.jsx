@@ -15,6 +15,7 @@ import { SectionCard } from '../../../components/common/SectionCard';
 import { DataTable } from '../../../components/common/DataTable';
 import { StatusChip } from '../../../components/common/StatusChip';
 import { NoteDialog } from '../../../components/common/NoteDialog';
+import { DocumentPreviewModal } from '../../../components/common/DocumentPreviewModal';
 import { formatDate } from '../../../utils/dates';
 import { forwardToHr, returnToManager } from '../../../api/services/resourceRequestService';
 import { useNotification } from '../../../context/NotificationContext';
@@ -26,6 +27,7 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
   const [forwardDialogOpen, setForwardDialogOpen] = useState(false);
   const [forwardNote, setForwardNote] = useState('');
   const [historyReq, setHistoryReq] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   const handleOpenForward = (req) => {
     setSelectedReq(req);
@@ -79,18 +81,46 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
     },
     {
       field: 'skills',
-      headerName: 'Skills Requested',
-      minWidth: 170,
+      headerName: 'Skills & AI Candidate',
+      minWidth: 210,
       renderCell: (row) => (
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-          {row.lines?.map((line, idx) => (
-            <Chip
-              key={idx}
-              label={`${line.skillName} (${line.peopleCount}p @ ${line.percent}%)`}
-              size="small"
-              variant="outlined"
-            />
-          ))}
+        <Box>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+            {row.lines?.map((line, idx) => (
+              <Chip
+                key={idx}
+                label={`${line.skillName} (${line.peopleCount}p @ ${line.percent}%)`}
+                size="small"
+                variant="outlined"
+              />
+            ))}
+          </Box>
+          {row.candidate && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 0.75, flexWrap: 'wrap' }}>
+              <Chip
+                size="small"
+                color="success"
+                label={`${row.candidate.name} (${row.candidate.matchPercent}% AI Match)`}
+                sx={{ height: 20, fontSize: '0.7rem', fontWeight: 600 }}
+              />
+              {row.candidate.resumeName && (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={() =>
+                    setPreviewDoc({
+                      name: row.candidate.resumeName,
+                      url: row.candidate.resumeUrl || '#',
+                      type: 'Resume',
+                    })
+                  }
+                  sx={{ p: 0, minWidth: 'auto', fontSize: '0.72rem' }}
+                >
+                  View Resume
+                </Button>
+              )}
+            </Box>
+          )}
         </Box>
       ),
     },
@@ -120,7 +150,7 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
                 onClick={() => handleOpenForward(row)}
                 sx={{ fontSize: '0.75rem', py: 0.5 }}
               >
-                Forward to HR
+                Approve & Return to HR
               </Button>
               <Button
                 variant="outlined"
@@ -150,7 +180,7 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
     <Box>
       <SectionCard
         title="Requests Inbox"
-        subtitle="Review resource staffing requests submitted by Project Managers."
+        subtitle="Review resource staffing requests escalated by HR for hiring or budget approval."
         noPadding
       >
         <DataTable columns={columns} rows={requests} loading={loading} error={error} />
@@ -249,6 +279,12 @@ export function RequestsInboxTab({ requests = [], loading = false, error = null,
           <Button onClick={() => setHistoryReq(null)}>Close</Button>
         </DialogActions>
       </Dialog>
+
+      <DocumentPreviewModal
+        open={Boolean(previewDoc)}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </Box>
   );
 }

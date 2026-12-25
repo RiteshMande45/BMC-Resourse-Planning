@@ -18,7 +18,7 @@ export function PageHeader({
   title,
   subtitle,
   actions,
-  hideRoleSwitcher = false,
+  hideRoleSwitcher = true,
 }) {
   const theme = useTheme();
   const navigate = useNavigate();

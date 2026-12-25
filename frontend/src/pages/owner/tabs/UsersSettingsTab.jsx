@@ -7,14 +7,17 @@ import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Button from '@mui/material/Button';
 import Grid from '@mui/material/Grid';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import { SectionCard } from '../../../components/common/SectionCard';
 import { DataTable } from '../../../components/common/DataTable';
+import { DocumentPreviewModal } from '../../../components/common/DocumentPreviewModal';
 import { ALL_ROLES, ROLE_LABELS } from '../../../constants/roles';
 import { useNotification } from '../../../context/NotificationContext';
 import { updateUserRole, toggleUserActive } from '../../../api/services/reportService';
 
 export function UsersSettingsTab({ users = [], settings = {}, loading = false, onRefresh }) {
   const { showNotification } = useNotification();
+  const [previewDoc, setPreviewDoc] = useState(null);
   const [formSettings, setFormSettings] = useState({
     defaultWeeklyHoursFullTime: settings.defaultWeeklyHoursFullTime || 40,
     defaultWeeklyHoursPartTime: settings.defaultWeeklyHoursPartTime || 20,
@@ -78,6 +81,33 @@ export function UsersSettingsTab({ users = [], settings = {}, loading = false, o
           ))}
         </Select>
       ),
+    },
+    {
+      field: 'resumeName',
+      headerName: 'Resume / Doc',
+      minWidth: 140,
+      renderCell: (row) =>
+        row.resumeName || (row.resumeUrl && row.resumeUrl !== '#') ? (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<VisibilityOutlinedIcon fontSize="small" />}
+            onClick={() =>
+              setPreviewDoc({
+                name: row.resumeName || `${row.name}-Resume.pdf`,
+                url: row.resumeUrl || '#',
+                type: 'Candidate Resume',
+              })
+            }
+            sx={{ fontSize: '0.72rem', py: 0.25, px: 1 }}
+          >
+            View Resume
+          </Button>
+        ) : (
+          <Typography variant="caption" color="text.secondary">
+            —
+          </Typography>
+        ),
     },
     {
       field: 'isActive',
@@ -167,6 +197,12 @@ export function UsersSettingsTab({ users = [], settings = {}, loading = false, o
           </Box>
         </Box>
       </SectionCard>
+
+      <DocumentPreviewModal
+        open={Boolean(previewDoc)}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </Box>
   );
 }

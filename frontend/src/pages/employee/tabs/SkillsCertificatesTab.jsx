@@ -8,18 +8,24 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogActions from '@mui/material/DialogActions';
 import TextField from '@mui/material/TextField';
 import MenuItem from '@mui/material/MenuItem';
-import Grid from '@mui/material/Grid';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
+import UploadFileOutlinedIcon from '@mui/icons-material/UploadFileOutlined';
 import { SectionCard } from '../../../components/common/SectionCard';
 import { DataTable } from '../../../components/common/DataTable';
 import { StatusChip } from '../../../components/common/StatusChip';
+import { DocumentPreviewModal } from '../../../components/common/DocumentPreviewModal';
 import { SKILL_LEVEL } from '../../../constants/statuses';
 import { useNotification } from '../../../context/NotificationContext';
+import { useAuth } from '../../../hooks/useAuth';
+import { submitCertificate } from '../../../api/services/hrService';
 import { MOCK_SKILLS } from '../../../mocks/skills';
 
-export function SkillsCertificatesTab({ employeeSkills = [], certificates = [] }) {
+export function SkillsCertificatesTab({ employeeSkills = [], certificates = [], onRefresh }) {
+  const { user } = useAuth();
   const { showNotification } = useNotification();
   const [skillDialogOpen, setSkillDialogOpen] = useState(false);
   const [certDialogOpen, setCertDialogOpen] = useState(false);
+  const [previewDoc, setPreviewDoc] = useState(null);
   const [learningSummary, setLearningSummary] = useState('');
 
   const [skillsList, setSkillsList] = useState([
@@ -29,7 +35,46 @@ export function SkillsCertificatesTab({ employeeSkills = [], certificates = [] }
   ]);
 
   const [newSkill, setNewSkill] = useState({ skillId: 'skl-1', level: 2, years: 2 });
-  const [newCert, setNewCert] = useState({ title: '', skillName: 'Python' });
+  const [newCert, setNewCert] = useState({
+    title: '',
+    skillName: 'Python',
+    fileName: '',
+    fileUrl: '',
+    mimeType: '',
+  });
+
+  const handleCertFileSelect = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    setNewCert((prev) => ({
+      ...prev,
+      fileName: file.name,
+      fileUrl: url,
+      mimeType: file.type,
+    }));
+    e.target.value = '';
+  };
+
+  const handleSubmitCertificate = async () => {
+    try {
+      await submitCertificate({
+        employeeId: 'emp-4',
+        employeeName: user?.name || 'Test Employee',
+        skillName: newCert.skillName,
+        title: newCert.title,
+        fileName: newCert.fileName,
+        fileUrl: newCert.fileUrl,
+        mimeType: newCert.mimeType,
+      });
+      showNotification('Certificate uploaded and sent to HR for verification.', 'success');
+      setNewCert({ title: '', skillName: 'Python', fileName: '', fileUrl: '', mimeType: '' });
+      setCertDialogOpen(false);
+      onRefresh && onRefresh();
+    } catch (err) {
+      showNotification(err.message, 'error');
+    }
+  };
 
   const handleAddSkill = (e) => {
     e.preventDefault();
@@ -69,6 +114,29 @@ export function SkillsCertificatesTab({ employeeSkills = [], certificates = [] }
     { field: 'title', headerName: 'Certificate Title', minWidth: 200 },
     { field: 'skillName', headerName: 'Associated Skill', minWidth: 140 },
     {
+      field: 'fileUrl',
+      headerName: 'Document',
+      minWidth: 120,
+      renderCell: (row) => (
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<VisibilityOutlinedIcon fontSize="small" />}
+          onClick={() =>
+            setPreviewDoc({
+              name: row.fileName || `${row.title}.pdf`,
+              url: row.fileUrl || '#',
+              mimeType: row.mimeType || 'application/pdf',
+              type: 'Certificate',
+            })
+          }
+          sx={{ fontSize: '0.75rem', py: 0.3, px: 1.25 }}
+        >
+          View Doc
+        </Button>
+      ),
+    },
+    {
       field: 'status',
       headerName: 'Verification',
       minWidth: 130,
@@ -105,7 +173,7 @@ export function SkillsCertificatesTab({ employeeSkills = [], certificates = [] }
         }
         sx={{ mb: 3 }}
       >
-        <DataTable columns={certColumns} rows={(certificates || []).slice(0, 2)} />
+        <DataTable columns={certColumns} rows={certificates || []} />
       </SectionCard>
 
       {/* 3. Monthly Learning Entry */}
@@ -187,18 +255,33 @@ export function SkillsCertificatesTab({ employeeSkills = [], certificates = [] }
             onChange={(e) => setNewCert({ ...newCert, title: e.target.value })}
             placeholder="e.g. AWS Certified Developer"
           />
-          <Button variant="outlined" component="label" fullWidth sx={{ py: 1.5 }}>
-            Select PDF / Image File
-            <input type="file" hidden accept=".pdf,.png,.jpg" />
+          <TextField
+            select
+            label="Associated Skill"
+            fullWidth
+            sx={{ mb: 2 }}
+            value={newCert.skillName}
+            onChange={(e) => setNewCert({ ...newCert, skillName: e.target.value })}
+          >
+            {MOCK_SKILLS.map((s) => (
+              <MenuItem key={s.id} value={s.name}>{s.name}</MenuItem>
+            ))}
+          </TextField>
+          <Button
+            variant="outlined"
+            component="label"
+            fullWidth
+            startIcon={<UploadFileOutlinedIcon fontSize="small" />}
+            sx={{ py: 1.5 }}
+          >
+            {newCert.fileName ? `Selected: ${newCert.fileName}` : 'Select PDF / Image File'}
+            <input type="file" hidden accept=".pdf,.png,.jpg,.jpeg" onChange={handleCertFileSelect} />
           </Button>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={() => setCertDialogOpen(false)}>Cancel</Button>
           <Button
-            onClick={() => {
-              showNotification('Certificate uploaded for verification', 'success');
-              setCertDialogOpen(false);
-            }}
+            onClick={handleSubmitCertificate}
             variant="contained"
             color="primary"
           >
@@ -206,6 +289,12 @@ export function SkillsCertificatesTab({ employeeSkills = [], certificates = [] }
           </Button>
         </DialogActions>
       </Dialog>
+
+      <DocumentPreviewModal
+        open={Boolean(previewDoc)}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </Box>
   );
 }

@@ -22,6 +22,7 @@ export const MOCK_USERS = [
     id: 'usr-1',
     name: 'Test Owner',
     email: 'owner@test.com',
+    password: 'Owner@123',
     role: ROLES.OWNER,
     isActive: true,
   },
@@ -29,6 +30,7 @@ export const MOCK_USERS = [
     id: 'usr-2',
     name: 'Test Sales',
     email: 'sales@test.com',
+    password: 'Sales@123',
     role: ROLES.SALES,
     isActive: true,
   },
@@ -36,6 +38,7 @@ export const MOCK_USERS = [
     id: 'usr-3',
     name: 'Durgadas Barhate', // Test Manager
     email: 'manager@test.com',
+    password: 'Manager@123',
     role: ROLES.MANAGER,
     isActive: true,
   },
@@ -43,6 +46,7 @@ export const MOCK_USERS = [
     id: 'usr-4',
     name: 'Test Employee',
     email: 'employee@test.com',
+    password: 'Employee@123',
     role: ROLES.EMPLOYEE,
     isActive: true,
   },
@@ -50,6 +54,7 @@ export const MOCK_USERS = [
     id: 'usr-5',
     name: 'Test HR',
     email: 'hr@test.com',
+    password: 'Hr@123',
     role: ROLES.HR,
     isActive: true,
   },
@@ -57,6 +62,7 @@ export const MOCK_USERS = [
     id: 'usr-6',
     name: 'Inactive User',
     email: 'inactive@test.com',
+    password: 'Inactive@123',
     role: ROLES.EMPLOYEE,
     isActive: false,
   },
@@ -65,7 +71,15 @@ export const MOCK_USERS = [
 export const MOCK_PASSWORD = 'Test@1234';
 
 export function findMockUserByEmail(email) {
-  return MOCK_USERS.find((u) => u.email.toLowerCase() === (email || '').toLowerCase());
+  if (!email) return null;
+  const normalized = email.trim().toLowerCase();
+  return MOCK_USERS.find((u) => {
+    const uEmail = u.email.toLowerCase();
+    if (uEmail === normalized) return true;
+    const prefix = uEmail.split('@')[0];
+    const normPrefix = normalized.split('@')[0];
+    return prefix === normPrefix;
+  });
 }
 
 export function generateUserToken(user) {

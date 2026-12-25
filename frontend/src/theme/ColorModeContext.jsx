@@ -4,37 +4,39 @@ import CssBaseline from '@mui/material/CssBaseline';
 import { getAppTheme } from './theme';
 
 const ColorModeContext = createContext({
-  mode: 'light',
+  mode: 'dark',
   toggleColorMode: () => {},
 });
 
+const STORAGE_KEY = 'bmc_theme_preference';
 export function ColorModeProvider({ children }) {
   const [mode, setMode] = useState(() => {
     try {
-      const saved = localStorage.getItem('bmc_color_mode');
+      const saved = localStorage.getItem(STORAGE_KEY);
       if (saved === 'dark' || saved === 'light') return saved;
-      if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-        return 'dark';
-      }
     } catch {
       // ignore localStorage security / storage limits
     }
-    return 'light';
+    return 'dark';
   });
 
   useEffect(() => {
-    try {
-      localStorage.setItem('bmc_color_mode', mode);
-    } catch {
-      // ignore
-    }
+    document.documentElement.style.colorScheme = mode;
   }, [mode]);
 
   const colorMode = useMemo(
     () => ({
       mode,
       toggleColorMode: () => {
-        setMode((prev) => (prev === 'light' ? 'dark' : 'light'));
+        setMode((prev) => {
+          const next = prev === 'light' ? 'dark' : 'light';
+          try {
+            localStorage.setItem(STORAGE_KEY, next);
+          } catch {
+            // ignore
+          }
+          return next;
+        });
       },
     }),
     [mode]

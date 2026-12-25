@@ -3,6 +3,7 @@ import { ENDPOINTS } from '../endpoints';
 import { mockDelay } from '../../mocks';
 import { MOCK_ALLOCATIONS } from '../../mocks/allocations';
 import { checkAllocation } from '../../utils/allocationRules';
+import { calculatePeriodAllocation } from '../../utils/calculations';
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 
@@ -21,6 +22,7 @@ export function normalizeAllocation(raw) {
     fromDate: raw.from_date || raw.fromDate,
     toDate: raw.to_date || raw.toDate,
     kind: raw.kind || 'planned',
+    status: raw.status || 'ACTIVE',
     managerName: raw.manager_name || raw.managerName || 'Manager',
   };
 }
@@ -68,6 +70,7 @@ export async function createAllocation(proposed) {
       fromDate: proposed.fromDate,
       toDate: proposed.toDate,
       kind: proposed.kind || 'planned',
+      status: 'ACTIVE',
       managerName: proposed.managerName || 'Durgadas Barhate',
     };
 
@@ -99,6 +102,15 @@ export async function deleteAllocation(id) {
     return mockDelay({ success: true });
   }
   const { data } = await axiosClient.delete(ENDPOINTS.allocations.delete(id));
+  return data;
+}
+
+export async function calculateAllocation(payload = {}) {
+  if (USE_MOCK) {
+    const periodSummary = calculatePeriodAllocation(payload);
+    return mockDelay({ periodSummary, weeklyBreakdown: null });
+  }
+  const { data } = await axiosClient.post(ENDPOINTS.allocations.calculate, payload);
   return data;
 }
 

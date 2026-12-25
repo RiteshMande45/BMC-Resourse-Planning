@@ -3,6 +3,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { ColorModeProvider } from './theme/ColorModeContext';
 import { AuthProvider } from './context/AuthContext';
 import { NotificationProvider } from './context/NotificationContext';
+import { TaskStatusProvider } from './context/TaskStatusContext';
 import AppRoutes from './routes/AppRoutes';
 
 export function App() {
@@ -11,7 +12,9 @@ export function App() {
       <ColorModeProvider>
         <AuthProvider>
           <NotificationProvider>
-            <AppRoutes />
+            <TaskStatusProvider>
+              <AppRoutes />
+            </TaskStatusProvider>
           </NotificationProvider>
         </AuthProvider>
       </ColorModeProvider>

@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React from 'react';
 import Button from '@mui/material/Button';
 import Box from '@mui/material/Box';
 import PageHeader from '../../components/layout/PageHeader';
 import { KpiCard, KpiGrid } from '../../components/common/KpiCard';
 import { TabPanelSet, TabPanel } from '../../components/common/TabPanelSet';
 import { useAsync } from '../../hooks/useAsync';
+import { useSyncedTab } from '../../hooks/useSyncedTab';
+import { useNotification } from '../../context/NotificationContext';
 import { getPortfolio, getUtilisation, getRevenue, getAuditLog, getUsers, getSettings } from '../../api/services/reportService';
 import { getProjects } from '../../api/services/projectService';
 import { getAllocations } from '../../api/services/allocationService';
@@ -18,7 +20,8 @@ import UsersSettingsTab from './tabs/UsersSettingsTab';
 import AuditLogTab from './tabs/AuditLogTab';
 
 export function OwnerDashboard() {
-  const [activeTab, setActiveTab] = useState(0);
+  const [activeTab, handleTabChange, setActiveTab] = useSyncedTab(0, 5);
+  const { showNotification } = useNotification();
 
   // Fetch data through services
   const { data: portfolioData, reload: reloadPortfolio } = useAsync(getPortfolio);
@@ -29,55 +32,112 @@ export function OwnerDashboard() {
   const { data: requests = [], reload: reloadRequests } = useAsync(getResourceRequests);
   const { data: users = [], reload: reloadUsers } = useAsync(getUsers);
   const { data: settings = {} } = useAsync(getSettings);
-  const { data: auditLog = [] } = useAsync(getAuditLog);
+  const { data: auditLog = [], reload: reloadAuditLog } = useAsync(getAuditLog);
 
-  const kpis = portfolioData?.kpis || [];
   const needsAttention = portfolioData?.needsAttention || [];
+  const pendingOwnerRequests = (requests || []).filter(
+    (r) => r.status === 'sent_to_owner'
+  ).length;
+
+  const activeProjectsCount = (projects || []).filter((p) => p.status === 'active').length;
+  const upcomingProjectsCount = (projects || []).filter((p) => p.status === 'upcoming').length;
+
+  const ownerKpis = [
+    {
+      label: 'ACTIVE PROJECTS',
+      value: activeProjectsCount || 4,
+      caption: `+${upcomingProjectsCount || 1} upcoming`,
+      trend: '↗ +4.2% vs last month',
+      showMenu: true,
+    },
+    {
+      label: 'TOTAL WORKFORCE',
+      value: 40,
+      caption: '3 on bench',
+      showMenu: true,
+    },
+    {
+      label: 'BILLABLE UTILISATION',
+      value: '76%',
+      caption: 'Last 4 weeks',
+      trend: '↗ +2.4% vs last week',
+      showMenu: true,
+    },
+    {
+      label: 'MONTHLY REVENUE',
+      value: '₹1.24 Cr',
+      caption: 'Sample',
+      trend: '↗ +5.4% YoY',
+      showMenu: true,
+    },
+  ];
+
+  const handleExportReport = () => {
+    const csvLines = [
+      'Metric,Value,Detail',
+      ...ownerKpis.map((k) => `"${k.label}","${k.value}","${k.caption}"`),
+    ];
+    const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'owner-portfolio-overview.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+    showNotification('Exported Owner Portfolio report CSV', 'success');
+  };
 
   const tabs = [
     { label: 'Overview' },
-    { label: 'Requests inbox' },
-    { label: 'Roles & responsibilities' },
-    { label: 'Utilisation & revenue' },
-    { label: 'Users & settings' },
-    { label: 'Audit log' },
+    { label: 'Requests Inbox' },
+    { label: 'Roles & Responsibilities' },
+    { label: 'Utilisation & Revenue' },
+    { label: 'Users & Settings' },
+    { label: 'Audit Log' },
   ];
-
-  const handleTabChange = (event, newValue) => {
-    setActiveTab(newValue);
-  };
 
   return (
     <Box>
       <PageHeader
         eyebrow="OWNER"
-        title="Portfolio overview"
+        title="Portfolio Overview"
         subtitle="Portfolio health, utilisation, bench and revenue on one screen. Sample data shown."
         actions={
-          <Button
-            variant="outlined"
-            onClick={() => setActiveTab(1)}
-            sx={{ fontWeight: 600, py: 0.75, px: 2 }}
-          >
-            Approve requests (3)
-          </Button>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+            <Button
+              variant="outlined"
+              onClick={handleExportReport}
+              sx={{ fontWeight: 600, py: 0.75, px: 2 }}
+            >
+              Export Report
+            </Button>
+            <Button
+              variant="contained"
+              color="primary"
+              onClick={() => setActiveTab(1)}
+              sx={{ fontWeight: 600, py: 0.75, px: 2 }}
+            >
+              Approve Requests ({pendingOwnerRequests})
+            </Button>
+          </Box>
         }
       />
 
-      {/* KPI Cards: 2 rows of 4 (OW-1) */}
+      {/* Top KPI Cards: Single row of 4 matching executive overview */}
       <KpiGrid>
-        {kpis.map((kpi, index) => (
+        {ownerKpis.map((kpi, index) => (
           <KpiCard
             key={index}
             label={kpi.label}
             value={kpi.value}
             caption={kpi.caption}
-            tone={kpi.tone}
+            trend={kpi.trend}
+            showMenu={kpi.showMenu}
           />
         ))}
       </KpiGrid>
 
-      {/* Navigation Tabs */}
+      {/* Navigation Tabs matching Left Sidebar */}
       <TabPanelSet tabs={tabs} activeTab={activeTab} onChange={handleTabChange} />
 
       {/* Tab Panels */}
@@ -88,6 +148,7 @@ export function OwnerDashboard() {
           projectsError={projectsError}
           needsAttention={needsAttention}
           monthlyUtilisation={monthlyUtilisation}
+          allocations={allocations}
           onNavigateTab={(targetTab) => setActiveTab(targetTab)}
         />
       </TabPanel>
@@ -98,6 +159,7 @@ export function OwnerDashboard() {
           onRefresh={() => {
             reloadRequests();
             reloadPortfolio();
+            reloadAuditLog();
           }}
         />
       </TabPanel>
@@ -118,7 +180,7 @@ export function OwnerDashboard() {
       </TabPanel>
 
       <TabPanel value={activeTab} index={5}>
-        <AuditLogTab auditLog={auditLog} />
+        <AuditLogTab auditLog={auditLog} onAuditUpdated={reloadAuditLog} />
       </TabPanel>
     </Box>
   );

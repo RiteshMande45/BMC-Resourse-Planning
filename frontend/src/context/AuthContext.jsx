@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { getToken, setToken, clearToken, isTokenExpired, decodeJwt } from '../utils/token';
 import { login as apiLogin, logout as apiLogout } from '../api/services/authService';
-import { ROLES, ROLE_HOME } from '../constants/roles';
+import { ROLES } from '../constants/roles';
+import { findManagedUserByEmail } from '../utils/userStore';
 
 export const AuthContext = createContext({
   user: null,
@@ -11,9 +12,31 @@ export const AuthContext = createContext({
   login: async () => {},
   logout: () => {},
   switchMockRole: () => {},
+  updateProfile: () => {},
 });
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
+
+const PROFILE_STORAGE_PREFIX = 'bmc_profile_';
+
+function loadSavedProfile(emailOrId) {
+  if (!emailOrId) return {};
+  try {
+    const raw = localStorage.getItem(`${PROFILE_STORAGE_PREFIX}${emailOrId}`);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveProfileData(emailOrId, data) {
+  if (!emailOrId) return;
+  try {
+    localStorage.setItem(`${PROFILE_STORAGE_PREFIX}${emailOrId}`, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -27,12 +50,22 @@ export function AuthProvider({ children }) {
       if (storedToken && !isTokenExpired(storedToken)) {
         const payload = decodeJwt(storedToken);
         if (payload) {
-          setUser({
+          const liveRecord = findManagedUserByEmail(payload.email);
+          const baseUser = {
             id: payload.id || 'usr-default',
             email: payload.email || '',
-            name: payload.name || 'User',
-            role: payload.role || ROLES.EMPLOYEE,
-            isActive: true,
+            name: liveRecord?.name || payload.name || 'User',
+            role: liveRecord?.role || payload.role || ROLES.EMPLOYEE,
+            mustChangePassword: Boolean(liveRecord?.mustChangePassword),
+            isActive: liveRecord ? liveRecord.isActive : true,
+          };
+          const overrides = loadSavedProfile(baseUser.email || baseUser.id);
+          setUser({
+            ...baseUser,
+            ...overrides,
+            role: baseUser.role,
+            email: baseUser.email,
+            mustChangePassword: baseUser.mustChangePassword,
           });
           setTokenState(storedToken);
         } else {
@@ -54,8 +87,10 @@ export function AuthProvider({ children }) {
       const res = await apiLogin(email, password);
       setToken(res.token);
       setTokenState(res.token);
-      setUser(res.user);
-      return res.user;
+      const overrides = loadSavedProfile(res.user?.email || res.user?.id);
+      const mergedUser = { ...res.user, ...overrides, role: res.user.role, email: res.user.email };
+      setUser(mergedUser);
+      return mergedUser;
     } finally {
       setIsLoading(false);
     }
@@ -70,6 +105,22 @@ export function AuthProvider({ children }) {
       setUser(null);
       window.location.href = '/login';
     }
+  }, []);
+
+  const updateProfile = useCallback((updates) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = {
+        ...prev,
+        ...updates,
+        role: prev.role,
+        email: prev.email,
+      };
+      const key = prev.email || prev.id;
+      const existing = loadSavedProfile(key);
+      saveProfileData(key, { ...existing, ...updates });
+      return next;
+    });
   }, []);
 
   /**
@@ -102,6 +153,7 @@ export function AuthProvider({ children }) {
     login,
     logout,
     switchMockRole,
+    updateProfile,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

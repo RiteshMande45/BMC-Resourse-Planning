@@ -7,11 +7,15 @@ import {
   MOCK_MONTHLY_UTILISATION,
   MOCK_AUDIT_LOG,
 } from '../../mocks/reports';
-import { MOCK_USERS } from '../../mocks/users';
+import {
+  getManagedUsers,
+  updateManagedUserRole,
+  toggleManagedUserActive,
+} from '../../utils/userStore';
+import { getAllAuditEvents } from '../../utils/yearlyPlanStore';
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 
-let inMemoryUsers = [...MOCK_USERS];
 let inMemorySettings = {
   defaultWeeklyHoursFullTime: 40,
   defaultWeeklyHoursPartTime: 20,
@@ -55,7 +59,7 @@ export async function getRevenue() {
 
 export async function getAuditLog() {
   if (USE_MOCK) {
-    return mockDelay(MOCK_AUDIT_LOG);
+    return mockDelay(getAllAuditEvents());
   }
   const { data } = await axiosClient.get(ENDPOINTS.auditLog.list);
   return data;
@@ -63,7 +67,7 @@ export async function getAuditLog() {
 
 export async function getUsers() {
   if (USE_MOCK) {
-    return mockDelay(inMemoryUsers);
+    return mockDelay(getManagedUsers());
   }
   const { data } = await axiosClient.get(ENDPOINTS.users.list);
   return data;
@@ -71,9 +75,8 @@ export async function getUsers() {
 
 export async function updateUserRole(userId, newRole) {
   if (USE_MOCK) {
-    const u = inMemoryUsers.find((x) => x.id === userId);
-    if (u) u.role = newRole;
-    return mockDelay(u);
+    const updated = updateManagedUserRole(userId, newRole);
+    return mockDelay(updated);
   }
   const { data } = await axiosClient.patch(ENDPOINTS.users.updateRole(userId), { role: newRole });
   return data;
@@ -81,9 +84,8 @@ export async function updateUserRole(userId, newRole) {
 
 export async function toggleUserActive(userId) {
   if (USE_MOCK) {
-    const u = inMemoryUsers.find((x) => x.id === userId);
-    if (u) u.isActive = !u.isActive;
-    return mockDelay(u);
+    const updated = toggleManagedUserActive(userId);
+    return mockDelay(updated);
   }
   const { data } = await axiosClient.patch(ENDPOINTS.users.toggleActive(userId));
   return data;

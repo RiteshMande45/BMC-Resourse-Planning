@@ -71,7 +71,7 @@ export function StaffingRequestsTab({
     e.preventDefault();
     try {
       await createResourceRequest(requestForm);
-      showNotification('Resource staffing request sent to Owner', 'success');
+      showNotification('Resource staffing request sent directly to HR', 'success');
       setRequestDialogOpen(false);
       onRefresh && onRefresh();
     } catch (err) {
@@ -174,18 +174,22 @@ export function StaffingRequestsTab({
         <DataTable columns={staffingColumns} rows={staffing} />
       </SectionCard>
 
-      {/* 2. My Resource Requests Table (MG-6) */}
-      <SectionCard title="My Staffing Requests to Owner" noPadding>
+      {/* 2. My Resource Requests Table (Manager -> HR -> Owner flow) */}
+      <SectionCard
+        title="My Staffing Requests to HR"
+        subtitle="Requests are sent directly to HR for staffing fulfillment or escalation to Owner."
+        noPadding
+      >
         <DataTable columns={requestColumns} rows={requests} />
       </SectionCard>
 
       {/* Raise Request Dialog */}
       <Dialog open={requestDialogOpen} onClose={() => setRequestDialogOpen(false)} maxWidth="md" fullWidth>
         <form onSubmit={handleSubmitRequest}>
-          <DialogTitle sx={{ fontWeight: 600 }}>Raise Resource Request</DialogTitle>
+          <DialogTitle sx={{ fontWeight: 600 }}>Send Resource Request to HR</DialogTitle>
           <DialogContent>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
-              Submit a staffing requirement for Owner approval and HR fulfillment.
+              Submit a staffing requirement directly to HR. HR will fulfill internally or escalate to Owner if hiring/budget approval is needed.
             </Typography>
 
             <Grid container spacing={2} sx={{ mb: 2 }}>

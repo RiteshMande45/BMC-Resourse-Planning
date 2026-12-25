@@ -20,10 +20,11 @@ export function normalizeResourceRequest(raw) {
     fromDate: raw.from_date || raw.fromDate,
     toDate: raw.to_date || raw.toDate,
     note: raw.note || '',
-    status: raw.status || RESOURCE_REQUEST_STATUS.SENT_TO_OWNER,
+    status: raw.status || RESOURCE_REQUEST_STATUS.SENT_TO_HR,
     ownerNote: raw.owner_note || raw.ownerNote || null,
     hrAction: raw.hr_action || raw.hrAction || null,
     hrNote: raw.hr_note || raw.hrNote || null,
+    candidate: raw.candidate || null,
     lines: raw.lines || [],
     events: raw.events || [],
   };
@@ -58,7 +59,7 @@ export async function createResourceRequest(reqData) {
       fromDate: reqData.fromDate,
       toDate: reqData.toDate,
       note: reqData.note || '',
-      status: RESOURCE_REQUEST_STATUS.SENT_TO_OWNER,
+      status: RESOURCE_REQUEST_STATUS.SENT_TO_HR,
       ownerNote: null,
       hrAction: null,
       hrNote: null,
@@ -66,7 +67,7 @@ export async function createResourceRequest(reqData) {
       events: [
         {
           id: `ev-${Date.now()}`,
-          action: 'Created by Manager',
+          action: 'Sent to HR by Manager',
           userName: reqData.managerName || 'Durgadas Barhate',
           at: new Date().toISOString().replace('T', ' ').slice(0, 16),
         },
@@ -134,7 +135,10 @@ export async function updateResourceRequest(id, patch) {
       }
       req.events.push({
         id: `ev-${Date.now()}`,
-        action: `Updated by HR (${patch.status || 'Action updated'})`,
+        action:
+          patch.status === RESOURCE_REQUEST_STATUS.SENT_TO_OWNER
+            ? 'Escalated to Owner by HR'
+            : `Updated by HR (${patch.status || 'Action updated'})`,
         userName: 'Test HR',
         at: new Date().toISOString().replace('T', ' ').slice(0, 16),
       });
@@ -144,5 +148,14 @@ export async function updateResourceRequest(id, patch) {
 
   const { data } = await axiosClient.patch(ENDPOINTS.resourceRequests.update(id), patch);
   return normalizeResourceRequest(data.request || data);
+}
+
+export async function sendToOwner(id, hrNote = '', candidate = null) {
+  return updateResourceRequest(id, {
+    status: RESOURCE_REQUEST_STATUS.SENT_TO_OWNER,
+    hrAction: 'hire',
+    hrNote,
+    ...(candidate ? { candidate } : {}),
+  });
 }
 

@@ -2,8 +2,9 @@ import { axiosClient } from '../axiosClient';
 import { ENDPOINTS } from '../endpoints';
 import { mockDelay } from '../../mocks';
 import { MOCK_PROJECTS } from '../../mocks/projects';
-import { MOCK_EMPLOYEES } from '../../mocks/employees';
-import { matchScore } from '../../utils/calculations';
+import { MOCK_ALLOCATIONS } from '../../mocks/allocations';
+import { getManagedEmployees } from '../../utils/userStore';
+import { calculateSkillMatchScore, matchScore } from '../../utils/calculations';
 
 const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 
@@ -11,6 +12,7 @@ let inMemoryProjects = [...MOCK_PROJECTS];
 
 export function normalizeProject(raw) {
   if (!raw) return null;
+  const skillRequirements = raw.skillRequirements || (Array.isArray(raw.skills) && raw.skills.length > 0 && typeof raw.skills[0] === 'object' ? raw.skills : null);
   return {
     id: raw.id,
     name: raw.name,
@@ -28,7 +30,8 @@ export function normalizeProject(raw) {
     workPercent: Number(raw.work_percent || raw.workPercent || 0),
     timePercent: Number(raw.time_percent || raw.timePercent || 0),
     health: raw.health || 'on_track',
-    technologies: raw.technologies || raw.skills || [],
+    technologies: raw.technologies || (Array.isArray(raw.skills) ? raw.skills.map((s) => (typeof s === 'string' ? s : s.name)) : []),
+    skillRequirements: skillRequirements || (raw.technologies || []).map((t) => ({ name: t, category: 'primary', requiredLevel: 2 })),
     description: raw.description || '',
     documents: raw.documents || [],
   };
@@ -121,32 +124,88 @@ export async function uploadDocument(projectId, fileData) {
   return data;
 }
 
-export async function getProjectMatches(projectId) {
+export async function getProjectMatches(projectId, options = {}) {
   if (USE_MOCK) {
-    // Generate matches according to Section 10.3 table:
-    // S. Iyer 80% skill, 100% free -> 88
-    // K. Desai 70% skill, 100% free -> 82
-    // A. Rao 90% skill, 60% free -> 78
-    // P. Nair 100% skill, 40% free -> 76
-    // R. Joshi 60% skill, 20% free -> 44
-    const candidates = [
-      { id: 'emp-iyer', name: 'S. Iyer', designation: 'Developer', skillMatch: 80, freeOnStart: 100, availability: 'available' },
-      { id: 'emp-desai', name: 'K. Desai', designation: 'Developer', skillMatch: 70, freeOnStart: 100, availability: 'available' },
-      { id: 'emp-rao', name: 'A. Rao', designation: 'Developer', skillMatch: 90, freeOnStart: 60, availability: 'partially_available' },
-      { id: 'emp-nair', name: 'P. Nair', designation: 'QA', skillMatch: 100, freeOnStart: 40, availability: 'partially_available' },
-      { id: 'emp-joshi', name: 'R. Joshi', designation: 'Developer', skillMatch: 60, freeOnStart: 20, availability: 'fully_allocated' },
-    ];
+    const proj = inMemoryProjects.find((p) => p.id === projectId) || inMemoryProjects[0];
+    const normalized = normalizeProject(proj);
+    const requirements = normalized?.skillRequirements || [];
+    const requestedPercent = Number(options.requestedPercent || 0);
 
-    const withScore = candidates.map((c) => ({
-      ...c,
-      score: matchScore(c.skillMatch, c.freeOnStart),
-    }));
+    const employees = getManagedEmployees().filter(
+      (e) => (e.skills || []).length > 0 && !String(e.designation || '').toLowerCase().includes('manager')
+    );
 
-    withScore.sort((a, b) => b.score - a.score);
-    return mockDelay(withScore);
+    const tierRank = { eligible: 0, capacity_warning: 1, conditional: 2, not_eligible: 3 };
+
+    const evaluated = employees.map((emp) => {
+      const empAllocs = MOCK_ALLOCATIONS.filter(
+        (a) => (a.employeeId || a.employee_id) === emp.id && a.status !== 'RELEASED'
+      );
+      const allocatedPct = empAllocs.reduce((sum, a) => sum + Number(a.percent || 0), 0);
+      const freeOnStart = empAllocs.length > 0
+        ? Math.max(0, 100 - allocatedPct)
+        : Number(emp.freePct ?? 100);
+
+      const skillResult = calculateSkillMatchScore(requirements, emp.skills || []);
+      const projected = (100 - freeOnStart) + requestedPercent;
+      const capacityExceeded = requestedPercent > 0 ? projected > 100 : freeOnStart <= 0;
+      const finalDecision =
+        skillResult.decision === 'eligible' && capacityExceeded
+          ? 'capacity_warning'
+          : skillResult.decision;
+
+      return {
+        id: emp.id,
+        name: emp.name,
+        designation: emp.designation || 'Developer',
+        skillMatch: skillResult.overallScore,
+        primaryMatch: skillResult.primaryMatch,
+        secondaryMatch: skillResult.secondaryMatch,
+        overallScore: skillResult.overallScore,
+        decision: skillResult.decision,
+        decisionLabel: skillResult.decisionLabel,
+        finalDecision,
+        canAllocate: skillResult.decision === 'eligible' && !capacityExceeded,
+        requiresManagerReview: skillResult.decision === 'conditional',
+        skillBreakdown: skillResult.skillBreakdown,
+        freeOnStart,
+        availability: freeOnStart >= 100 ? 'available' : freeOnStart > 0 ? 'partially_available' : 'fully_allocated',
+        score: matchScore(skillResult.overallScore, freeOnStart),
+      };
+    });
+
+    evaluated.sort((a, b) => {
+      const tierDiff = (tierRank[a.finalDecision] ?? 9) - (tierRank[b.finalDecision] ?? 9);
+      if (tierDiff !== 0) return tierDiff;
+      if (b.overallScore !== a.overallScore) return b.overallScore - a.overallScore;
+      return b.freeOnStart - a.freeOnStart;
+    });
+
+    return mockDelay(evaluated);
   }
 
-  const { data } = await axiosClient.get(ENDPOINTS.projects.matches(projectId));
+  const { data } = await axiosClient.get(ENDPOINTS.projects.matches(projectId), { params: options });
+  return data;
+}
+
+export async function previewProjectMatches(payload = {}) {
+  if (USE_MOCK) {
+    const requirements = payload.requirements || [];
+    const employees = getManagedEmployees().filter((e) => (e.skills || []).length > 0);
+    const matches = employees.map((emp) => {
+      const res = calculateSkillMatchScore(requirements, emp.skills || []);
+      return {
+        id: emp.id,
+        name: emp.name,
+        designation: emp.designation,
+        freeOnStart: Number(emp.freePct ?? 100),
+        ...res,
+      };
+    });
+    matches.sort((a, b) => b.overallScore - a.overallScore);
+    return mockDelay({ requirements, matches });
+  }
+  const { data } = await axiosClient.post(ENDPOINTS.projects.matchPreview, payload);
   return data;
 }
 

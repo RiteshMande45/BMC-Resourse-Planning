@@ -1,3 +1,4 @@
+import dayjs from 'dayjs';
 import { axiosClient } from '../axiosClient';
 import { ENDPOINTS } from '../endpoints';
 import { mockDelay } from '../../mocks';
@@ -7,6 +8,13 @@ const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false';
 
 let inMemoryWeeks = [...MOCK_TIMESHEET_WEEKS];
 let inMemoryEntries = [...MOCK_TIME_ENTRIES];
+
+function getWeekMonday(dateStr) {
+  const d = dayjs(dateStr || new Date());
+  const day = d.day(); // 0=Sun..6=Sat
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  return d.add(diffToMon, 'day').format('YYYY-MM-DD');
+}
 
 export function normalizeTimesheetWeek(raw) {
   if (!raw) return null;
@@ -58,51 +66,87 @@ export async function createTimeEntry(entry) {
   if (!entry.note || entry.note.trim().length < 10) {
     throw new Error('Timesheet note must be at least 10 characters long.');
   }
-  if (!entry.hours || entry.hours <= 0 || entry.hours > 12) {
-    throw new Error('Logged hours must be between 0 and 12 hours.');
+  const parsedHours = Number(entry.hours);
+  if (!parsedHours || parsedHours <= 0 || parsedHours > 24) {
+    throw new Error('Logged hours must be greater than 0 and up to 24 hours.');
   }
 
   if (USE_MOCK) {
+    const workDate = entry.workDate || dayjs().format('YYYY-MM-DD');
+    const employeeId = entry.employeeId || 'emp-4';
+    const employeeName = entry.employeeName || 'Test Employee';
     const newEntry = {
       id: `te-${Date.now()}`,
       taskId: entry.taskId,
       taskTitle: entry.taskTitle || 'Task',
-      employeeId: entry.employeeId || 'emp-4',
-      workDate: entry.workDate,
-      hours: Number(entry.hours),
+      employeeId,
+      employeeName,
+      workDate,
+      hours: parsedHours,
       note: entry.note,
       reasonOverEstimate: entry.reasonOverEstimate || null,
-      source: 'app',
+      source: entry.source || 'app',
     };
     inMemoryEntries.unshift(newEntry);
-    return mockDelay(newEntry, 300);
+
+    // Roll work entry into the matching employee + week record for Manager Timesheet Approvals
+    const wkStart = getWeekMonday(workDate);
+    let week = inMemoryWeeks.find(
+      (w) => w.weekStart === wkStart && w.employeeId === employeeId
+    );
+    if (week) {
+      week.hoursLogged = Number((Number(week.hoursLogged || 0) + parsedHours).toFixed(4));
+      week.isOverCapacity = week.hoursLogged > Number(week.weeklyCapacity || 40) * 1.1;
+    } else {
+      week = {
+        id: `tsw-${Date.now()}`,
+        employeeId,
+        employeeName,
+        weekStart: wkStart,
+        hoursLogged: parsedHours,
+        weeklyCapacity: 40,
+        status: 'submitted',
+        isOverCapacity: parsedHours > 44,
+      };
+      inMemoryWeeks.unshift(week);
+    }
+
+    return mockDelay(newEntry, 200);
   }
 
   const { data } = await axiosClient.post(ENDPOINTS.timeEntries.create, entry);
   return data;
 }
 
-export async function submitWeek(weekStart, employeeId = 'emp-4') {
+export async function submitWeek(weekStart, employeeId = 'emp-4', hoursLogged = null, employeeName = 'Test Employee') {
   if (USE_MOCK) {
     let week = inMemoryWeeks.find((w) => w.weekStart === weekStart && w.employeeId === employeeId);
     if (week) {
       week.status = 'submitted';
+      if (hoursLogged !== null && hoursLogged !== undefined) {
+        week.hoursLogged = Number(hoursLogged);
+        week.isOverCapacity = week.hoursLogged > Number(week.weeklyCapacity || 40) * 1.1;
+      }
     } else {
+      const hrs = hoursLogged !== null && hoursLogged !== undefined ? Number(hoursLogged) : 40;
       week = {
         id: `tsw-${Date.now()}`,
         employeeId,
-        employeeName: 'Test Employee',
+        employeeName,
         weekStart,
-        hoursLogged: 40,
+        hoursLogged: hrs,
         weeklyCapacity: 40,
         status: 'submitted',
+        isOverCapacity: hrs > 44,
       };
       inMemoryWeeks.push(week);
     }
     return mockDelay(normalizeTimesheetWeek(week), 350);
   }
 
-  const { data } = await axiosClient.post(ENDPOINTS.timesheets.submit(weekStart));
+  const { data } = await axiosClient.post(ENDPOINTS.timesheets.submit(weekStart), {
+    hoursLogged,
+  });
   return normalizeTimesheetWeek(data);
 }
 

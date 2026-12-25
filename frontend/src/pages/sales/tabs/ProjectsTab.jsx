@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Box from '@mui/material/Box';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
@@ -7,23 +7,92 @@ import DialogTitle from '@mui/material/DialogTitle';
 import DialogContent from '@mui/material/DialogContent';
 import DialogActions from '@mui/material/DialogActions';
 import TextField from '@mui/material/TextField';
+import MenuItem from '@mui/material/MenuItem';
+import InputAdornment from '@mui/material/InputAdornment';
 import Drawer from '@mui/material/Drawer';
 import IconButton from '@mui/material/IconButton';
+import Tooltip from '@mui/material/Tooltip';
 import CloseIcon from '@mui/icons-material/Close';
+import SearchIcon from '@mui/icons-material/Search';
+import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
+import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import Divider from '@mui/material/Divider';
+import { useTheme } from '@mui/material/styles';
+import dayjs from 'dayjs';
 import { SectionCard } from '../../../components/common/SectionCard';
 import { DataTable } from '../../../components/common/DataTable';
 import { StatusChip } from '../../../components/common/StatusChip';
+import { DocumentPreviewModal } from '../../../components/common/DocumentPreviewModal';
 import { formatDate } from '../../../utils/dates';
 import { formatCurrency } from '../../../utils/formatters';
 import { postponeDueDate, recordSignOff } from '../../../api/services/salesService';
 import { useNotification } from '../../../context/NotificationContext';
 
-export function ProjectsTab({ projects = [], onRefresh }) {
+export function ProjectsTab({ projects = [], globalSearchQuery = '', onRefresh }) {
+  const theme = useTheme();
   const { showNotification } = useNotification();
   const [selectedProj, setSelectedProj] = useState(null);
+  const [previewDoc, setPreviewDoc] = useState(null);
   const [postponeDialogOpen, setPostponeDialogOpen] = useState(false);
   const [postponeForm, setPostponeForm] = useState({ newDueDate: '', reason: '' });
+  const [searchQuery, setSearchQuery] = useState(globalSearchQuery || '');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  useEffect(() => {
+    setSearchQuery(globalSearchQuery || '');
+  }, [globalSearchQuery]);
+
+  const todayStart = dayjs().startOf('day');
+
+  const isEndingSoon = (proj) => {
+    const due = proj?.dueDate || proj?.endDate;
+    if (!due) return false;
+    const daysLeft = dayjs(due).startOf('day').diff(todayStart, 'day');
+    return daysLeft >= 0 && daysLeft <= 30;
+  };
+
+  const filteredProjects = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return (projects || []).filter((p) => {
+      const matchesSearch =
+        !q ||
+        p.name?.toLowerCase().includes(q) ||
+        p.client?.toLowerCase().includes(q) ||
+        p.managerName?.toLowerCase().includes(q);
+      const matchesStatus =
+        statusFilter === 'all' || (p.status || '').toLowerCase() === statusFilter;
+      return matchesSearch && matchesStatus;
+    });
+  }, [projects, searchQuery, statusFilter]);
+
+  const handleExportCsv = () => {
+    const headers = ['Project', 'Client', 'Assigned Manager', 'Status', 'Start Date', 'End Date', 'Contract Value'];
+    const csvRows = [
+      headers.join(','),
+      ...filteredProjects.map((p) =>
+        [
+          `"${(p.name || '').replace(/"/g, '""')}"`,
+          `"${(p.client || '').replace(/"/g, '""')}"`,
+          `"${(p.managerName || 'Unassigned').replace(/"/g, '""')}"`,
+          `"${p.status || ''}"`,
+          `"${formatDate(p.startDate)}"`,
+          `"${formatDate(p.dueDate)}"`,
+          `"${formatCurrency(p.budget || p.contractValue)}"`,
+        ].join(',')
+      ),
+    ];
+    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `sales-projects-${dayjs().format('YYYY-MM-DD')}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showNotification('Projects exported to CSV', 'success');
+  };
 
   const handleOpenPostpone = (proj) => {
     setSelectedProj(proj);
@@ -57,79 +126,169 @@ export function ProjectsTab({ projects = [], onRefresh }) {
     {
       field: 'name',
       headerName: 'Project',
-      minWidth: 160,
-      renderCell: (row) => (
-        <Typography variant="body2" fontWeight={600} color="primary">
-          {row.name}
-        </Typography>
-      ),
+      minWidth: 165,
+      renderCell: (row) => {
+        const endingSoon = isEndingSoon(row);
+        return (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+            <Typography variant="body2" fontWeight={600} color="primary">
+              {row.name}
+            </Typography>
+            {endingSoon && (
+              <Tooltip title="Ending within 30 days — follow up with client">
+                <WarningAmberRoundedIcon sx={{ fontSize: 17, color: '#D97706' }} />
+              </Tooltip>
+            )}
+          </Box>
+        );
+      },
     },
-    { field: 'client', headerName: 'Client', minWidth: 140 },
-    { field: 'managerName', headerName: 'Assigned Manager', minWidth: 150 },
+    { field: 'client', headerName: 'Client', minWidth: 130 },
+    { field: 'managerName', headerName: 'Assigned Manager', minWidth: 145 },
     {
       field: 'status',
       headerName: 'Status',
-      minWidth: 110,
+      minWidth: 105,
       renderCell: (row) => <StatusChip status={row.status} />,
     },
     {
       field: 'startDate',
-      headerName: 'Start',
-      minWidth: 120,
+      headerName: 'Start Date',
+      minWidth: 115,
       renderCell: (row) => formatDate(row.startDate),
     },
     {
       field: 'dueDate',
-      headerName: 'Due Date',
-      minWidth: 120,
+      headerName: 'End Date',
+      minWidth: 115,
       renderCell: (row) => formatDate(row.dueDate),
     },
     {
       field: 'budget',
       headerName: 'Contract Value',
-      minWidth: 130,
+      minWidth: 125,
       renderCell: (row) => formatCurrency(row.budget || row.contractValue),
     },
     {
       field: 'actions',
-      headerName: 'Due-Date Actions',
-      minWidth: 220,
-      renderCell: (row) => (
-        <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleRecordSignOff(row);
-            }}
-            sx={{ fontSize: '0.75rem', py: 0.5 }}
-          >
-            Sign-off
-          </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            color="warning"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenPostpone(row);
-            }}
-            sx={{ fontSize: '0.75rem', py: 0.5 }}
-          >
-            Postpone
-          </Button>
-        </Box>
-      ),
+      headerName: 'Actions',
+      minWidth: 195,
+      renderCell: (row) => {
+        const urgent = isEndingSoon(row);
+        return (
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button
+              size="small"
+              variant={urgent ? 'contained' : 'outlined'}
+              color="primary"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleRecordSignOff(row);
+              }}
+              sx={{ fontSize: '0.75rem', py: 0.45, px: 1.5 }}
+            >
+              Sign-off
+            </Button>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleOpenPostpone(row);
+              }}
+              sx={{
+                fontSize: '0.75rem',
+                py: 0.45,
+                px: 1.5,
+                color: theme.palette.text.primary,
+                borderColor: theme.palette.divider,
+                '&:hover': {
+                  borderColor: 'warning.main',
+                  backgroundColor: 'rgba(245, 158, 11, 0.08)',
+                },
+              }}
+            >
+              Postpone
+            </Button>
+          </Box>
+        );
+      },
     },
   ];
 
   return (
     <Box>
-      <SectionCard title="Projects & Due Date Management" noPadding>
+      <SectionCard
+        title="Projects & Due Date Management"
+        noPadding
+        actions={
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<FileDownloadOutlinedIcon fontSize="small" />}
+            onClick={handleExportCsv}
+            sx={{
+              color: theme.palette.text.primary,
+              borderColor: theme.palette.divider,
+              fontSize: '0.8125rem',
+              px: 1.75,
+              py: 0.6,
+              '&:hover': {
+                borderColor: 'primary.main',
+              },
+            }}
+          >
+            Export CSV
+          </Button>
+        }
+      >
+        {/* Filter Bar matching target layout */}
+        <Box
+          sx={{
+            px: 3,
+            py: 1.75,
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 1.5,
+            alignItems: 'center',
+            borderBottom: `1px solid ${theme.palette.divider}`,
+          }}
+        >
+          <TextField
+            size="small"
+            placeholder="Search projects..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            sx={{ minWidth: { xs: '100%', sm: 260 } }}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchIcon fontSize="small" color="action" />
+                </InputAdornment>
+              ),
+            }}
+          />
+          <TextField
+            select
+            size="small"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            sx={{ minWidth: 165 }}
+          >
+            <MenuItem value="all">All Statuses</MenuItem>
+            <MenuItem value="active">Active</MenuItem>
+            <MenuItem value="new">New</MenuItem>
+            <MenuItem value="planning">Planning</MenuItem>
+            <MenuItem value="planned">Planned</MenuItem>
+            <MenuItem value="on_hold">On Hold</MenuItem>
+            <MenuItem value="completed">Completed</MenuItem>
+          </TextField>
+        </Box>
+
         <DataTable
           columns={columns}
-          rows={projects}
+          rows={filteredProjects}
+          emptyText="No projects match your current filter"
           onRowClick={(row) => setSelectedProj(row)}
         />
       </SectionCard>
@@ -237,10 +396,35 @@ export function ProjectsTab({ projects = [], onRefresh }) {
                 selectedProj.documents.map((d) => (
                   <Box
                     key={d.id}
-                    sx={{ p: 1.25, border: '1px solid', borderColor: 'divider', borderRadius: 1.5, mb: 1 }}
+                    sx={{
+                      p: 1.25,
+                      border: '1px solid',
+                      borderColor: 'divider',
+                      borderRadius: 1.5,
+                      mb: 1,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 1,
+                    }}
                   >
-                    <Typography variant="body2" fontWeight={600}>{d.name}</Typography>
-                    <Typography variant="caption" color="text.secondary">{d.type}</Typography>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="body2" fontWeight={600} noWrap>
+                        {d.name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {d.type}
+                      </Typography>
+                    </Box>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<VisibilityOutlinedIcon fontSize="small" />}
+                      onClick={() => setPreviewDoc(d)}
+                      sx={{ fontSize: '0.75rem', py: 0.35, px: 1.25, flexShrink: 0 }}
+                    >
+                      View
+                    </Button>
                   </Box>
                 ))
               ) : (
@@ -250,6 +434,12 @@ export function ProjectsTab({ projects = [], onRefresh }) {
           </Box>
         )}
       </Drawer>
+
+      <DocumentPreviewModal
+        open={Boolean(previewDoc)}
+        document={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </Box>
   );
 }
