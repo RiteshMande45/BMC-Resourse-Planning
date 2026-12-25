@@ -192,20 +192,22 @@ export function ProjectClosureTab({
       renderCell: (row) => {
         const st = classifyReleaseStatus(row);
         if (st === 'releasing_soon') {
+          const c = isDark ? THEME_COLORS.chipsDark.warning : THEME_COLORS.chips.warning;
           return (
             <Chip
               label="Releasing Soon"
               size="small"
-              sx={{ bgcolor: '#FEF3C7', color: '#92400E', fontWeight: 600 }}
+              sx={{ bgcolor: c.bg, color: c.text, fontWeight: 600 }}
             />
           );
         }
         if (st === 'released') {
+          const c = isDark ? THEME_COLORS.chipsDark.neutral : THEME_COLORS.chips.neutral;
           return (
             <Chip
               label="Released"
               size="small"
-              sx={{ bgcolor: '#E5E7EB', color: '#374151', fontWeight: 600 }}
+              sx={{ bgcolor: c.bg, color: c.text, fontWeight: 600 }}
             />
           );
         }
@@ -213,7 +215,11 @@ export function ProjectClosureTab({
           <Chip
             label="Active"
             size="small"
-            sx={{ bgcolor: '#DBEAFE', color: '#1D4ED8', fontWeight: 600 }}
+            sx={{
+              bgcolor: isDark ? 'rgba(29, 78, 216, 0.3)' : '#DBEAFE',
+              color: isDark ? '#93C5FD' : '#1D4ED8',
+              fontWeight: 600,
+            }}
           />
         );
       },
