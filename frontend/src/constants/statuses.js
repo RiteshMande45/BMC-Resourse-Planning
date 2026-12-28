@@ -45,9 +45,11 @@ export const EMPLOYEE_TYPE = {
 };
 
 export const SKILL_LEVEL = {
+  0: 'None',
   1: 'Beginner',
   2: 'Intermediate',
-  3: 'Expert',
+  3: 'Advanced',
+  4: 'Expert',
 };
 
 export const CERTIFICATE_STATUS = {

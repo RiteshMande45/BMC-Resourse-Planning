@@ -28,6 +28,7 @@ import EmployeeTasksTab from '../pages/employee/tabs/MyTasksTab';
 import OwnerRequestsInboxTab from '../pages/owner/tabs/RequestsInboxTab';
 import PipelineTab from '../pages/sales/tabs/PipelineTab';
 import ClientsTab from '../pages/sales/tabs/ClientsTab';
+import CreateProjectTab from '../pages/sales/tabs/CreateProjectTab';
 import SalesRevenueTab from '../pages/sales/tabs/RevenueTab';
 import CertificatesTab from '../pages/hr/tabs/CertificatesTab';
 import HrLeaveTab from '../pages/hr/tabs/LeaveTab';
@@ -403,5 +404,64 @@ describe('Dashboard Component Render Tests', () => {
     expect(mgrTimesheetView.getByLabelText('Week')).toBeTruthy();
     expect(mgrTimesheetView.getByText('3.30 hrs')).toBeTruthy();
     expect(mgrTimesheetView.queryByText(/\/ 40h/)).toBeNull();
+  });
+
+  it('enforces eligibility block and weekly capacity check in PlanProjectTab', () => {
+    const planPeopleView = renderWithProviders(
+      <PlanProjectTab
+        project={{ id: 'p1', name: 'BMC Control-M', startDate: '2026-04-01', dueDate: '2026-10-31' }}
+        matches={[
+          {
+            id: 'emp-1',
+            name: 'S. Iyer',
+            designation: 'Senior Engineer',
+            decision: 'eligible',
+            primaryPercent: 100,
+            secondaryPercent: 100,
+            overallScore: 100,
+            availability: 'available',
+            freeOnStart: 100,
+          },
+          {
+            id: 'emp-2',
+            name: 'R. Verma',
+            designation: 'Engineer',
+            decision: 'not_eligible',
+            primaryPercent: 50,
+            secondaryPercent: 100,
+            overallScore: 60,
+            availability: 'available',
+            freeOnStart: 100,
+          },
+        ]}
+        allocations={[]}
+        tasks={[]}
+        leaves={[]}
+        section="planning"
+      />
+    );
+
+    expect(
+      planPeopleView.getByText(/Check skill eligibility first \(Primary ≥ 80%, Secondary ≥ 50%; 80% Primary \+ 20% Secondary\), then verify weekly hours ≤ 100%\./)
+    ).toBeTruthy();
+    expect(planPeopleView.getByText('Eligibility')).toBeTruthy();
+    expect(planPeopleView.getByText('Overall Score')).toBeTruthy();
+
+    const notEligibleBtn = planPeopleView.getByRole('button', { name: 'Not eligible' });
+    expect(notEligibleBtn.disabled).toBe(true);
+
+    const allocateBtn = planPeopleView.getByRole('button', { name: 'Allocate' });
+    expect(allocateBtn.disabled).toBe(false);
+    fireEvent.click(allocateBtn);
+    expect(planPeopleView.getByText(/Weekly Period Check \(/)).toBeTruthy();
+  });
+
+  it('renders Primary (80%) and Secondary (20%) skill controls with 1-4 levels in CreateProjectTab', () => {
+    const createProjView = renderWithProviders(
+      <CreateProjectTab clients={[]} managers={[]} />
+    );
+    expect(createProjView.getByText(/REQUIRED SKILLS — PRIMARY \(80%\) & SECONDARY \(20%\)/)).toBeTruthy();
+    expect(createProjView.getAllByLabelText(/Skill category for/i).length).toBeGreaterThan(0);
+    expect(createProjView.getAllByLabelText(/Required level for/i).length).toBeGreaterThan(0);
   });
 });

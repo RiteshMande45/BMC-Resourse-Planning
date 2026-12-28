@@ -23,7 +23,7 @@ import { StatusChip } from '../../../components/common/StatusChip';
 import { ProgressCell } from '../../../components/common/ProgressCell';
 import { THEME_COLORS } from '../../../theme/theme';
 import { checkAllocation } from '../../../utils/allocationRules';
-import { projectWorkPercent } from '../../../utils/calculations';
+import { calculatePeriodAllocation, countWorkingDays, projectWorkPercent } from '../../../utils/calculations';
 import { createAllocation } from '../../../api/services/allocationService';
 import { createTask, updateTask, deleteTask } from '../../../api/services/taskService';
 import { updateProject } from '../../../api/services/projectService';
@@ -36,6 +36,7 @@ export function PlanProjectTab({
   matches = [],
   tasks = [],
   allocations = [],
+  leaves = [],
   section = 'all',
   onRefresh,
   onResourceClick,
@@ -152,11 +153,88 @@ export function PlanProjectTab({
     setAllocateOpen(true);
   };
 
+  // Live weekly period capacity check following Document 2 (existing tasks/allocations + new project - leave)
+  const periodCapacityPreview = React.useMemo(() => {
+    if (!selectedPerson || !allocForm.fromDate || !allocForm.toDate) return null;
+    const empId = selectedPerson.id;
+    const weekStart = allocForm.fromDate;
+    const startObj = new Date(`${weekStart}T00:00:00Z`);
+    const weekEndCandidate = new Date(startObj);
+    weekEndCandidate.setUTCDate(weekEndCandidate.getUTCDate() + 6);
+    const weekEndCandidateIso = weekEndCandidate.toISOString().slice(0, 10);
+    const periodEnd = allocForm.toDate < weekEndCandidateIso ? allocForm.toDate : weekEndCandidateIso;
+
+    const activePersonAllocs = (allocations || []).filter(
+      (a) => (a.employeeId || a.employee_id) === empId && a.status !== 'RELEASED'
+    );
+    const activePersonTasks = (tasks || []).filter(
+      (t) =>
+        (t.assigneeId || t.assignee_id) === empId &&
+        String(t.status || '').toLowerCase() !== 'done' &&
+        String(t.status || '').toLowerCase() !== 'completed'
+    );
+
+    const taskProjectIds = new Set(activePersonTasks.map((t) => t.projectId || t.project_id).filter(Boolean));
+    const fallbackAllocTasks = activePersonAllocs
+      .filter((a) => !taskProjectIds.has(a.projectId || a.project_id))
+      .map((a) => {
+        const aFrom = a.fromDate || a.from_date;
+        const aTo = a.toDate || a.to_date;
+        const d = countWorkingDays(aFrom, aTo);
+        return {
+          id: `alloc-task-${a.id}`,
+          projectName: a.projectName || a.project_name || 'Existing Project',
+          startDate: aFrom,
+          endDate: aTo,
+          estimatedHours: d * 8 * (Number(a.percent || 0) / 100),
+        };
+      });
+
+    const newDays = countWorkingDays(allocForm.fromDate, allocForm.toDate);
+    const proposedTask = {
+      id: 'proposed-new-alloc',
+      projectName: project?.name || 'New Project',
+      startDate: allocForm.fromDate,
+      endDate: allocForm.toDate,
+      estimatedHours: newDays * 8 * (Number(allocForm.percent || 0) / 100),
+    };
+
+    const empLeaves = (leaves || []).filter(
+      (lv) =>
+        (lv.employeeId || lv.employee_id) === empId &&
+        (lv.status === 'approved' || lv.status === 'applied')
+    );
+    let leaveHours = 0;
+    for (const lv of empLeaves) {
+      const lFrom = lv.fromDate || lv.from_date;
+      const lTo = lv.toDate || lv.to_date;
+      if (!lFrom || !lTo) continue;
+      const s = lFrom > weekStart ? lFrom : weekStart;
+      const e = lTo < periodEnd ? lTo : periodEnd;
+      const lvDays = countWorkingDays(s, e);
+      if (lvDays > 0) leaveHours += lvDays * (lv.halfDay ? 4 : 8);
+    }
+
+    return calculatePeriodAllocation({
+      tasks: [...activePersonTasks, ...fallbackAllocTasks, proposedTask],
+      periodStart: weekStart,
+      periodEnd,
+      leaveHours,
+    });
+  }, [selectedPerson, allocForm.fromDate, allocForm.toDate, allocForm.percent, allocations, tasks, leaves, project?.name]);
+
   const handleConfirmAllocate = async () => {
     if (!selectedPerson) return;
 
-    // Check client-side 100% rule
-    const personExisting = allocations.filter((a) => a.employeeId === selectedPerson.id);
+    if (selectedPerson.decision === 'not_eligible' || selectedPerson.finalDecision === 'not_eligible') {
+      setAllocError(`Cannot allocate ${selectedPerson.name}: Primary skill match (${selectedPerson.primaryMatch ?? 0}%) is below the 80% minimum.`);
+      return;
+    }
+
+    // Check capacity: weekly hours-in-period rule (Document 2) + overlapping allocation % guard
+    const personExisting = allocations.filter(
+      (a) => (a.employeeId || a.employee_id) === selectedPerson.id && a.status !== 'RELEASED'
+    );
     const proposed = {
       employeeId: selectedPerson.id,
       employeeName: selectedPerson.name,
@@ -167,6 +245,13 @@ export function PlanProjectTab({
       fromDate: allocForm.fromDate,
       toDate: allocForm.toDate,
     };
+
+    if (periodCapacityPreview && periodCapacityPreview.totalPercent > 100) {
+      setAllocError(
+        `Weekly allocation reaches ${periodCapacityPreview.totalPercent}% (${periodCapacityPreview.totalHours}h / ${periodCapacityPreview.capacityHours}h available), exceeding the 100% weekly limit.`
+      );
+      return;
+    }
 
     const ruleCheck = checkAllocation(personExisting, proposed);
     if (!ruleCheck.valid) {
@@ -408,35 +493,43 @@ export function PlanProjectTab({
     },
     {
       field: 'score',
-      headerName: 'Match Score',
+      headerName: 'Overall Score',
       minWidth: 120,
       align: 'center',
       renderCell: (row) => (
         <Typography variant="body2" fontWeight={700} sx={{ fontSize: '1rem' }}>
-          {row.score}
+          {row.overallScore !== undefined ? `${row.overallScore}%` : row.score}
         </Typography>
       ),
     },
     {
       field: 'action',
       headerName: 'Action',
-      minWidth: 110,
+      minWidth: 125,
       align: 'right',
-      renderCell: (row) => (
-        <Button
-          variant="contained"
-          size="small"
-          onClick={() => handleOpenAllocate(row)}
-          sx={{
-            py: 0.5,
-            px: 2,
-            backgroundColor: THEME_COLORS.primary,
-            fontSize: '0.8125rem',
-          }}
-        >
-          Allocate
-        </Button>
-      ),
+      renderCell: (row) => {
+        const isNotEligible = row.decision === 'not_eligible' || row.finalDecision === 'not_eligible';
+        return (
+          <Tooltip title={isNotEligible ? 'Not eligible: Primary skill match < 80%' : 'Allocate resource'}>
+            <span>
+              <Button
+                variant="contained"
+                size="small"
+                disabled={isNotEligible}
+                onClick={() => handleOpenAllocate(row)}
+                sx={{
+                  py: 0.5,
+                  px: 2,
+                  backgroundColor: isNotEligible ? undefined : THEME_COLORS.primary,
+                  fontSize: '0.8125rem',
+                }}
+              >
+                {isNotEligible ? 'Not eligible' : 'Allocate'}
+              </Button>
+            </span>
+          </Tooltip>
+        );
+      },
     },
   ];
 
@@ -621,7 +714,7 @@ export function PlanProjectTab({
       {showPlanning && (
         <SectionCard
           title="1 · Find people"
-          subtitle="Resources can work simultaneously on different projects (up to 100% combined allocation) · match score = 60% skill match + 40% free %"
+          subtitle="Check skill eligibility first (Primary ≥ 80%, Secondary ≥ 50%; 80% Primary + 20% Secondary), then verify weekly hours ≤ 100%."
           noPadding
           sx={{ mb: 3 }}
         >
@@ -665,6 +758,18 @@ export function PlanProjectTab({
           {selectedPerson?.decision === 'not_eligible' && (
             <Alert severity="error" sx={{ mb: 2, borderRadius: 2 }}>
               Not eligible by skill check (Primary {selectedPerson.primaryMatch}% &lt; 80% minimum).
+            </Alert>
+          )}
+
+          {periodCapacityPreview && (
+            <Alert
+              severity={periodCapacityPreview.totalPercent > 100 ? 'error' : periodCapacityPreview.totalPercent === 100 ? 'info' : 'success'}
+              sx={{ mb: 2, borderRadius: 2 }}
+            >
+              Weekly Period Check ({periodCapacityPreview.periodStart} – {periodCapacityPreview.periodEnd}):{' '}
+              <strong>{periodCapacityPreview.totalHours}h / {periodCapacityPreview.capacityHours}h</strong> ={' '}
+              <strong>{periodCapacityPreview.totalPercent}%</strong> ({periodCapacityPreview.freeHours}h free
+              {periodCapacityPreview.leaveHours > 0 ? `, ${periodCapacityPreview.leaveHours}h leave deducted` : ''}).
             </Alert>
           )}
 
@@ -717,7 +822,16 @@ export function PlanProjectTab({
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2.5 }}>
           <Button onClick={() => setAllocateOpen(false)}>Cancel</Button>
-          <Button onClick={handleConfirmAllocate} variant="contained" color="primary">
+          <Button
+            onClick={handleConfirmAllocate}
+            variant="contained"
+            color="primary"
+            disabled={
+              selectedPerson?.decision === 'not_eligible' ||
+              selectedPerson?.finalDecision === 'not_eligible' ||
+              (periodCapacityPreview && periodCapacityPreview.totalPercent > 100)
+            }
+          >
             Confirm Allocation
           </Button>
         </DialogActions>

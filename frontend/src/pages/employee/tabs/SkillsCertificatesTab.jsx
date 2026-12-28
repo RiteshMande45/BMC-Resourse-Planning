@@ -222,9 +222,11 @@ export function SkillsCertificatesTab({ employeeSkills = [], certificates = [], 
               value={newSkill.level}
               onChange={(e) => setNewSkill({ ...newSkill, level: Number(e.target.value) })}
             >
+              <MenuItem value={0}>0 — None</MenuItem>
               <MenuItem value={1}>1 — Beginner</MenuItem>
               <MenuItem value={2}>2 — Intermediate</MenuItem>
-              <MenuItem value={3}>3 — Expert</MenuItem>
+              <MenuItem value={3}>3 — Advanced</MenuItem>
+              <MenuItem value={4}>4 — Expert</MenuItem>
             </TextField>
             <TextField
               label="Years of Experience"

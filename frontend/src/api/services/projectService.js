@@ -75,6 +75,13 @@ export async function createProject(projectData) {
       timePercent: 0,
       health: 'on_track',
       technologies: projectData.technologies || [],
+      skillRequirements:
+        projectData.skillRequirements ||
+        (projectData.technologies || []).map((t) => ({
+          name: t,
+          category: 'primary',
+          requiredLevel: 2,
+        })),
       description: projectData.description || '',
       documents: projectData.documents || [],
     };

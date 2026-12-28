@@ -397,6 +397,7 @@ export function ManagerDashboard() {
           allocations={allocations}
           timesheets={timesheetWeeks}
           availabilityData={availabilityData}
+          leaves={leaveData?.leaves || []}
           onRefresh={reloadAll}
           onResourceClick={handleDrillDown}
           onRequestResource={() => setActiveTab(4)}

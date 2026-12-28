@@ -87,6 +87,7 @@ export function ResourceAllocationTab({
   allocations = [],
   timesheets = [],
   availabilityData = {},
+  leaves = [],
   onRefresh,
   onResourceClick,
   onRequestResource,
@@ -602,6 +603,7 @@ export function ResourceAllocationTab({
           matches={matches}
           tasks={tasks}
           allocations={allocations}
+          leaves={leaves}
           section="planning"
           onRefresh={onRefresh}
           onResourceClick={onResourceClick}

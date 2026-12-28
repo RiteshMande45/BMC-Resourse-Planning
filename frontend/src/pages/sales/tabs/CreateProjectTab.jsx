@@ -47,6 +47,11 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
     managerName: 'Durgadas Barhate',
     description: '',
     technologies: ['Control-M', 'Python', 'React'],
+    skillRequirements: [
+      { name: 'Control-M', category: 'primary', requiredLevel: 3 },
+      { name: 'Python', category: 'primary', requiredLevel: 2 },
+      { name: 'React', category: 'secondary', requiredLevel: 2 },
+    ],
   });
 
   const [documents, setDocuments] = useState([
@@ -65,7 +70,14 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
 
   const handleAddTech = (techName) => {
     if (!form.technologies.includes(techName)) {
-      setForm((prev) => ({ ...prev, technologies: [...prev.technologies, techName] }));
+      setForm((prev) => ({
+        ...prev,
+        technologies: [...prev.technologies, techName],
+        skillRequirements: [
+          ...(prev.skillRequirements || []),
+          { name: techName, category: 'primary', requiredLevel: 2 },
+        ],
+      }));
     }
   };
 
@@ -73,6 +85,16 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
     setForm((prev) => ({
       ...prev,
       technologies: prev.technologies.filter((t) => t !== techName),
+      skillRequirements: (prev.skillRequirements || []).filter((s) => s.name !== techName),
+    }));
+  };
+
+  const handleSkillRequirementChange = (techName, field, value) => {
+    setForm((prev) => ({
+      ...prev,
+      skillRequirements: (prev.skillRequirements || []).map((req) =>
+        req.name === techName ? { ...req, [field]: value } : req
+      ),
     }));
   };
 
@@ -254,10 +276,10 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
             </TextField>
           </Grid>
 
-          {/* Technology Needed */}
+          {/* Technology Needed (Primary / Secondary & Required Level 1-4) */}
           <Grid item xs={12}>
             <Typography variant="caption" fontWeight={700} color="text.secondary" display="block" sx={{ mb: 1 }}>
-              TECHNOLOGY NEEDED (CLICK TO ADD)
+              REQUIRED SKILLS — PRIMARY (80%) &amp; SECONDARY (20%)
             </Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 1.5 }}>
               {MOCK_SKILLS.slice(0, 10).map((s) => (
@@ -274,6 +296,64 @@ export function CreateProjectTab({ clients = [], onSuccess }) {
                 />
               ))}
             </Box>
+
+            {(form.skillRequirements || []).length > 0 && (
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                {form.skillRequirements.map((req) => (
+                  <Box
+                    key={req.name}
+                    sx={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 1.5,
+                      flexWrap: 'wrap',
+                      p: 1,
+                      borderRadius: 1.5,
+                      border: '1px solid',
+                      borderColor: 'divider',
+                    }}
+                  >
+                    <Typography variant="body2" fontWeight={600} sx={{ minWidth: 120 }}>
+                      {req.name}
+                    </Typography>
+                    <TextField
+                      select
+                      size="small"
+                      label="Category"
+                      aria-label={`Skill category for ${req.name}`}
+                      value={req.category}
+                      onChange={(e) => handleSkillRequirementChange(req.name, 'category', e.target.value)}
+                      sx={{ minWidth: 170 }}
+                    >
+                      <MenuItem value="primary">Primary (80%)</MenuItem>
+                      <MenuItem value="secondary">Secondary (20%)</MenuItem>
+                    </TextField>
+                    <TextField
+                      select
+                      size="small"
+                      label="Required Level"
+                      aria-label={`Required level for ${req.name}`}
+                      value={req.requiredLevel}
+                      onChange={(e) => handleSkillRequirementChange(req.name, 'requiredLevel', Number(e.target.value))}
+                      sx={{ minWidth: 175 }}
+                    >
+                      <MenuItem value={1}>1 — Beginner</MenuItem>
+                      <MenuItem value={2}>2 — Intermediate</MenuItem>
+                      <MenuItem value={3}>3 — Advanced</MenuItem>
+                      <MenuItem value={4}>4 — Expert</MenuItem>
+                    </TextField>
+                    <IconButton
+                      size="small"
+                      color="error"
+                      aria-label={`Remove skill ${req.name}`}
+                      onClick={() => handleRemoveTech(req.name)}
+                    >
+                      <DeleteOutlineIcon fontSize="small" />
+                    </IconButton>
+                  </Box>
+                ))}
+              </Box>
+            )}
           </Grid>
 
           <Grid item xs={12}>
