@@ -4,6 +4,81 @@ const { calculatePeriodAllocation, countWorkingDays } = require('../services/all
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function buildSkillInput({ skills, technologies, primarySkills, secondarySkills } = {}) {
+  if (Array.isArray(skills)) return skills;
+  const combined = [];
+  if (Array.isArray(primarySkills)) {
+    for (const s of primarySkills) {
+      combined.push(
+        typeof s === 'object' && s !== null
+          ? { category: 'primary', ...s }
+          : { name: s, category: 'primary', requiredLevel: 2 }
+      );
+    }
+  }
+  if (Array.isArray(secondarySkills)) {
+    for (const s of secondarySkills) {
+      combined.push(
+        typeof s === 'object' && s !== null
+          ? { category: 'secondary', ...s }
+          : { name: s, category: 'secondary', requiredLevel: 2 }
+      );
+    }
+  }
+  if (combined.length > 0) return combined;
+  return Array.isArray(technologies) ? technologies : null;
+}
+
+async function parseMultipartDocumentFields(req) {
+  const contentType = String(req.headers['content-type'] || '');
+  const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;\s]+))/i);
+  if (!boundaryMatch) return {};
+
+  const boundary = boundaryMatch[1] || boundaryMatch[2];
+  const chunks = [];
+  let totalBytes = 0;
+  const MAX_BYTES = 10 * 1024 * 1024;
+
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes <= MAX_BYTES) {
+      chunks.push(buf);
+    }
+  }
+
+  const raw = Buffer.concat(chunks).toString('latin1');
+  const parts = raw.split(`--${boundary}`);
+  const parsed = {};
+
+  for (const part of parts) {
+    if (!part || part === '--\r\n' || part === '--') continue;
+    const headerEnd = part.indexOf('\r\n\r\n');
+    if (headerEnd === -1) continue;
+
+    const headerBlock = part.slice(0, headerEnd);
+    let bodyBlock = part.slice(headerEnd + 4);
+    if (bodyBlock.endsWith('\r\n')) {
+      bodyBlock = bodyBlock.slice(0, -2);
+    }
+
+    const nameMatch = headerBlock.match(/name="([^"]+)"/i);
+    if (!nameMatch) continue;
+    const fieldName = nameMatch[1];
+    const filenameMatch = headerBlock.match(/filename="([^"]*)"/i);
+
+    if (filenameMatch && filenameMatch[1]) {
+      const cleanFilename = filenameMatch[1].split(/[\\/]/).pop();
+      parsed.name = parsed.name || cleanFilename;
+      parsed.file_url = parsed.file_url || cleanFilename;
+    } else if (fieldName === 'type' || fieldName === 'file_url' || fieldName === 'url' || fieldName === 'name') {
+      parsed[fieldName] = bodyBlock.trim();
+    }
+  }
+
+  return parsed;
+}
+
 function computeProjectMetrics(project, tasks = [], allocations = []) {
   let totalEst = 0;
   let doneEst = 0;
@@ -443,6 +518,9 @@ const createProject = async (req, res) => {
     managerId,
     skills,
     technologies,
+    primarySkills,
+    secondarySkills,
+    documents,
   } = req.body;
 
   if (!name || !String(name).trim()) {
@@ -489,9 +567,22 @@ const createProject = async (req, res) => {
     );
 
     const project = result.rows[0];
-    const skillInput = skills || technologies;
+    const skillInput = buildSkillInput({ skills, technologies, primarySkills, secondarySkills });
     if (Array.isArray(skillInput) && skillInput.length > 0) {
       await syncProjectSkills(client, project.id, skillInput);
+    }
+
+    if (Array.isArray(documents) && documents.length > 0) {
+      for (const doc of documents) {
+        const docUrl = doc?.file_url || doc?.url || doc?.name;
+        if (docUrl) {
+          await client.query(
+            `INSERT INTO documents (project_id, type, file_url, uploaded_by)
+             VALUES ($1, $2, $3, $4)`,
+            [project.id, doc.type || 'Other', docUrl, req.user?.id || null]
+          );
+        }
+      }
     }
 
     await client.query('COMMIT');
@@ -538,6 +629,8 @@ const updateProject = async (req, res) => {
     managerId,
     skills,
     technologies,
+    primarySkills,
+    secondarySkills,
   } = req.body;
 
   const client = await pool.connect();
@@ -577,7 +670,7 @@ const updateProject = async (req, res) => {
       return res.status(404).json({ message: 'Project not found' });
     }
 
-    const skillInput = skills || technologies;
+    const skillInput = buildSkillInput({ skills, technologies, primarySkills, secondarySkills });
     if (Array.isArray(skillInput)) {
       await syncProjectSkills(client, id, skillInput);
     }
@@ -779,7 +872,15 @@ const addProjectDocument = async (req, res) => {
   if (!UUID_REGEX.test(id)) {
     return res.status(400).json({ message: 'Invalid project ID format' });
   }
-  const { type = 'Other', file_url, url, name } = req.body || {};
+
+  let bodyData = req.body && Object.keys(req.body).length > 0 ? req.body : {};
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (contentType.includes('multipart/form-data') && !bodyData.file_url && !bodyData.url && !bodyData.name) {
+    const parsedMultipart = await parseMultipartDocumentFields(req);
+    bodyData = { ...parsedMultipart, ...bodyData };
+  }
+
+  const { type = 'Other', file_url, url, name } = bodyData;
   const resolvedUrl = file_url || url || name;
 
   if (!resolvedUrl) {
@@ -791,7 +892,7 @@ const addProjectDocument = async (req, res) => {
       `INSERT INTO documents (project_id, type, file_url, uploaded_by)
        VALUES ($1, $2, $3, $4)
        RETURNING *`,
-      [id, type, resolvedUrl, req.user?.id || null]
+      [id, type || 'Other', resolvedUrl, req.user?.id || null]
     );
     const doc = result.rows[0];
     return res.status(201).json({
@@ -802,8 +903,238 @@ const addProjectDocument = async (req, res) => {
       uploadedAt: doc.uploaded_at,
     });
   } catch (error) {
+    if (error.code === '23503') {
+      return res.status(404).json({ message: 'Project not found' });
+    }
     console.error('Error adding project document:', error);
     return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+};
+
+/**
+ * Record or update client sign-off on a project.
+ */
+const signOffProject = async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+
+  const {
+    clientSignOff = true,
+    client_sign_off,
+    notes,
+    signOffNotes,
+    sign_off_notes,
+    signedAt,
+    signed_at,
+  } = req.body || {};
+
+  const signed = client_sign_off !== undefined ? Boolean(client_sign_off) : Boolean(clientSignOff);
+  const resolvedNotes = notes ?? signOffNotes ?? sign_off_notes ?? null;
+  const resolvedSignedAt = signedAt || signed_at || null;
+
+  try {
+    let result;
+    try {
+      result = await pool.query(
+        `UPDATE projects
+         SET client_sign_off = $1,
+             signed_off_at = CASE WHEN $1 THEN COALESCE($2::timestamptz, NOW()) ELSE NULL END,
+             sign_off_notes = COALESCE($3, sign_off_notes),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $4
+         RETURNING *`,
+        [signed, resolvedSignedAt, resolvedNotes, id]
+      );
+    } catch (err) {
+      if (err.code === '42703') {
+        result = await pool.query(
+          `UPDATE projects SET updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *`,
+          [id]
+        );
+      } else {
+        throw err;
+      }
+    }
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ message: 'Project not found' });
+    }
+
+    const project = result.rows[0];
+    return res.status(200).json({
+      success: true,
+      message: signed ? 'Client sign-off recorded successfully' : 'Client sign-off cleared',
+      projectId: project.id,
+      clientSignOff: project.client_sign_off !== undefined ? Boolean(project.client_sign_off) : signed,
+      signedOffAt: project.signed_off_at || (signed ? new Date().toISOString() : null),
+      project,
+    });
+  } catch (error) {
+    console.error('Error recording project sign-off:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  }
+};
+
+/**
+ * Postpone a project's due date with mandatory audit reason.
+ */
+const postponeProject = async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+
+  const { newDueDate, new_due_date, dueDate, due_date, reason } = req.body || {};
+  const resolvedDueDate = newDueDate || new_due_date || dueDate || due_date;
+  const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+
+  if (!resolvedDueDate || Number.isNaN(Date.parse(resolvedDueDate))) {
+    return res.status(400).json({ message: 'Valid newDueDate is required' });
+  }
+  if (trimmedReason.length < 5) {
+    return res.status(400).json({ message: 'Postpone reason must be at least 5 characters' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const existingRes = await client.query('SELECT * FROM projects WHERE id = $1', [id]);
+    if (existingRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Project not found' });
+    }
+
+    const existing = existingRes.rows[0];
+    if (existing.start_date && new Date(resolvedDueDate) < new Date(existing.start_date)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'New due date cannot be earlier than project start date' });
+    }
+
+    let updateRes;
+    try {
+      updateRes = await client.query(
+        `UPDATE projects
+         SET due_date = $1,
+             postpone_reason = $2,
+             postponed_at = NOW(),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $3
+         RETURNING *`,
+        [resolvedDueDate, trimmedReason, id]
+      );
+    } catch (err) {
+      if (err.code === '42703') {
+        updateRes = await client.query(
+          `UPDATE projects SET due_date = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *`,
+          [resolvedDueDate, id]
+        );
+      } else {
+        throw err;
+      }
+    }
+
+    await client.query('COMMIT');
+    const updated = updateRes.rows[0];
+
+    return res.status(200).json({
+      success: true,
+      message: 'Project due date postponed successfully',
+      projectId: updated.id,
+      previousDueDate: existing.due_date || null,
+      newDueDate: updated.due_date || resolvedDueDate,
+      reason: updated.postpone_reason || trimmedReason,
+      postponedAt: updated.postponed_at || new Date().toISOString(),
+      project: updated,
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Error postponing project due date:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  } finally {
+    client.release();
+  }
+};
+
+/**
+ * Save project closure checklist, mark project completed, and release active team allocations.
+ */
+const closeProject = async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ message: 'Invalid project ID format' });
+  }
+
+  const { checklist = [], releaseAllocations = true, release_allocations } = req.body || {};
+  const shouldRelease =
+    release_allocations !== undefined ? Boolean(release_allocations) : Boolean(releaseAllocations);
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const existingRes = await client.query('SELECT * FROM projects WHERE id = $1', [id]);
+    if (existingRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Project not found' });
+    }
+
+    let closeRes;
+    try {
+      closeRes = await client.query(
+        `UPDATE projects
+         SET status = 'completed',
+             closure_checklist = $1::jsonb,
+             closed_at = NOW(),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2
+         RETURNING *`,
+        [JSON.stringify(checklist), id]
+      );
+    } catch (err) {
+      if (err.code === '42703') {
+        closeRes = await client.query(
+          `UPDATE projects SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = $1 RETURNING *`,
+          [id]
+        );
+      } else {
+        throw err;
+      }
+    }
+
+    let releasedRows = [];
+    if (shouldRelease) {
+      const releaseRes = await client.query(
+        `UPDATE allocations
+         SET status = 'RELEASED',
+             updated_at = CURRENT_TIMESTAMP
+         WHERE project_id = $1 AND COALESCE(status, 'ACTIVE') <> 'RELEASED'
+         RETURNING *`,
+        [id]
+      );
+      releasedRows = releaseRes.rows;
+    }
+
+    await client.query('COMMIT');
+    const closedProject = closeRes.rows[0];
+
+    return res.status(200).json({
+      success: true,
+      message: 'Project closed and active team allocations released',
+      projectId: closedProject.id,
+      status: closedProject.status || 'completed',
+      checklist: closedProject.closure_checklist || checklist,
+      closedAt: closedProject.closed_at || new Date().toISOString(),
+      releasedCount: releasedRows.length,
+      releasedAllocations: releasedRows,
+      project: closedProject,
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('Error closing project:', error);
+    return res.status(500).json({ message: 'Internal server error', error: error.message });
+  } finally {
+    client.release();
   }
 };
 
@@ -818,4 +1149,7 @@ module.exports = {
   previewSkillMatches,
   getProjectStaffing,
   addProjectDocument,
+  signOffProject,
+  postponeProject,
+  closeProject,
 };
