@@ -16,16 +16,21 @@ const IDS = {
   sklReact: 'ddddddd3-dddd-4ddd-8ddd-ddddddddddd3',
 };
 
-function dispatchApp(method, path, body = null) {
+function dispatchApp(method, path, body = null, options = {}) {
   return new Promise((resolve, reject) => {
     const socket = new PassThrough();
     const req = new http.IncomingMessage(socket);
     req.method = method;
     req.url = path;
-    req.headers = { host: 'localhost' };
+    req.headers = { host: 'localhost', ...(options.headers || {}) };
 
     let payload = '';
-    if (body !== null && body !== undefined) {
+    if (options.rawBody !== undefined) {
+      payload = options.rawBody;
+      if (!req.headers['content-length']) {
+        req.headers['content-length'] = String(Buffer.byteLength(payload));
+      }
+    } else if (body !== null && body !== undefined) {
       payload = JSON.stringify(body);
       req.headers['content-type'] = 'application/json';
       req.headers['content-length'] = String(Buffer.byteLength(payload));
@@ -125,6 +130,48 @@ describe('Projects, Allocations, Availability, and Resource-Matching APIs', () =
           rows: [{ id: IDS.proj2, name: params[1], status: params[7] || 'new' }],
         };
       }
+      if (q.startsWith('UPDATE projects')) {
+        if (q.includes('client_sign_off')) {
+          return {
+            rows: [
+              {
+                id: params[3],
+                name: 'BMC Control-M',
+                client_sign_off: params[0],
+                signed_off_at: '2026-12-23T12:00:00Z',
+                sign_off_notes: params[2],
+              },
+            ],
+          };
+        }
+        if (q.includes('postpone_reason')) {
+          return {
+            rows: [
+              {
+                id: params[2],
+                name: 'BMC Control-M',
+                start_date: '2026-11-01',
+                due_date: params[0],
+                postpone_reason: params[1],
+                postponed_at: '2026-12-23T12:00:00Z',
+              },
+            ],
+          };
+        }
+        if (q.includes('closure_checklist')) {
+          return {
+            rows: [
+              {
+                id: params[1],
+                name: 'BMC Control-M',
+                status: 'completed',
+                closure_checklist: JSON.parse(params[0]),
+                closed_at: '2026-12-23T12:00:00Z',
+              },
+            ],
+          };
+        }
+      }
 
       if (q.includes('FROM project_skills ps')) {
         return {
@@ -218,6 +265,11 @@ describe('Projects, Allocations, Availability, and Resource-Matching APIs', () =
               kind: params[6],
             },
           ],
+        };
+      }
+      if (q.startsWith('UPDATE allocations') && q.includes("SET status = 'RELEASED'")) {
+        return {
+          rows: [{ id: IDS.alloc1, employee_id: IDS.emp1, project_id: params[0], status: 'RELEASED' }],
         };
       }
       if (q.startsWith('UPDATE allocations')) {
@@ -344,5 +396,82 @@ describe('Projects, Allocations, Availability, and Resource-Matching APIs', () =
     assert.equal(detailRes.status, 200);
     assert.equal(detailRes.data.employee.name, 'S. Iyer');
     assert.equal(detailRes.data.weeklyBreakdown.length, 2);
+  });
+
+  it('POST /api/projects/:id/signoff records client sign-off', async () => {
+    const res = await dispatchApp('POST', `/api/projects/${IDS.proj1}/signoff`, {
+      clientSignOff: true,
+      notes: 'Signed off by BMC client stakeholder',
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.success, true);
+    assert.equal(res.data.clientSignOff, true);
+    assert.equal(res.data.projectId, IDS.proj1);
+  });
+
+  it('POST /api/projects/:id/postpone validates reason/dates and postpones project due date', async () => {
+    const badReason = await dispatchApp('POST', `/api/projects/${IDS.proj1}/postpone`, {
+      newDueDate: '2027-01-15',
+      reason: 'abc',
+    });
+    assert.equal(badReason.status, 400);
+
+    const beforeStart = await dispatchApp('POST', `/api/projects/${IDS.proj1}/postpone`, {
+      newDueDate: '2026-10-01',
+      reason: 'Move before start date should fail',
+    });
+    assert.equal(beforeStart.status, 400);
+
+    const ok = await dispatchApp('POST', `/api/projects/${IDS.proj1}/postpone`, {
+      newDueDate: '2027-01-31',
+      reason: 'Extended UAT requested by client team',
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.data.success, true);
+    assert.equal(ok.data.newDueDate, '2027-01-31');
+    assert.equal(ok.data.reason, 'Extended UAT requested by client team');
+  });
+
+  it('POST /api/projects/:id/close saves checklist, completes project, and releases active allocations', async () => {
+    const checklist = [
+      { key: 'deliverables', label: 'Verify all sprint deliverables', checked: true },
+      { key: 'timesheets', label: 'Confirm remaining timesheets approved', checked: true },
+    ];
+    const res = await dispatchApp('POST', `/api/projects/${IDS.proj1}/close`, {
+      checklist,
+      releaseAllocations: true,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.data.success, true);
+    assert.equal(res.data.status, 'completed');
+    assert.equal(res.data.releasedCount, 1);
+    assert.equal(res.data.releasedAllocations[0].status, 'RELEASED');
+    assert.deepEqual(res.data.checklist, checklist);
+  });
+
+  it('POST /api/projects/:id/documents accepts multipart/form-data uploads', async () => {
+    const boundary = '----BmcTestBoundary12345';
+    const rawMultipart = [
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="type"',
+      '',
+      'SOW',
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="file"; filename="bmc_sow_v2.pdf"',
+      'Content-Type: application/pdf',
+      '',
+      '%PDF-1.4 dummy content',
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+
+    const res = await dispatchApp('POST', `/api/projects/${IDS.proj1}/documents`, null, {
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      rawBody: rawMultipart,
+    });
+    assert.equal(res.status, 201);
+    assert.equal(res.data.type, 'SOW');
+    assert.equal(res.data.name, 'bmc_sow_v2.pdf');
+    assert.equal(res.data.url, 'bmc_sow_v2.pdf');
   });
 });

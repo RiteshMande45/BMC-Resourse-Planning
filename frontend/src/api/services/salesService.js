@@ -80,7 +80,7 @@ export async function recordSignOff(projectId, signOffData) {
   if (USE_MOCK) {
     return mockDelay({ success: true, projectId, signedAt: new Date().toISOString() });
   }
-  const { data } = await axiosClient.post(`/projects/${projectId}/signoff`, signOffData);
+  const { data } = await axiosClient.post(ENDPOINTS.projects.signoff(projectId), signOffData);
   return data;
 }
 
@@ -96,7 +96,7 @@ export async function postponeDueDate(projectId, { newDueDate, reason }) {
     }
     return mockDelay({ success: true, projectId, newDueDate, reason });
   }
-  const { data } = await axiosClient.post(`/projects/${projectId}/postpone`, { newDueDate, reason });
+  const { data } = await axiosClient.post(ENDPOINTS.projects.postpone(projectId), { newDueDate, reason });
   return data;
 }
 

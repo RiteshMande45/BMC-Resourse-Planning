@@ -25,6 +25,7 @@ import { ProgressCell } from '../../../components/common/ProgressCell';
 import { useNotification } from '../../../context/NotificationContext';
 import { projectWorkPercent } from '../../../utils/calculations';
 import { updateAllocation } from '../../../api/services/allocationService';
+import { closeProject } from '../../../api/services/projectService';
 import { formatDate } from '../../../utils/dates';
 import { THEME_COLORS } from '../../../theme/theme';
 
@@ -48,6 +49,13 @@ export function ProjectClosureTab({
 
   // Action dialogs
   const [checklistOpen, setChecklistOpen] = useState(false);
+  const [closureSubmitting, setClosureSubmitting] = useState(false);
+  const [closureChecklist, setClosureChecklist] = useState([
+    { key: 'deliverables', label: 'Verify all sprint deliverables & client handover notes', checked: true },
+    { key: 'timesheets', label: 'Confirm remaining timesheets approved before resource offboarding', checked: true },
+    { key: 'placement', label: 'Confirm next project placement for releasing resources (Bench prevention)', checked: false },
+    { key: 'sales_signoff', label: 'Notify Sales for contract renewal or final client sign-off', checked: false },
+  ]);
   const [extendAlloc, setExtendAlloc] = useState(null);
   const [extendDate, setExtendDate] = useState('');
   const [handoverAlloc, setHandoverAlloc] = useState(null);
@@ -121,13 +129,31 @@ export function ProjectClosureTab({
     }
   };
 
-  const handleInitiateClosure = () => {
-    showNotification(
-      `Closure checklist confirmed for ${currentProject.name}. Releasing resources notified.`,
-      'success'
+  const handleToggleChecklistItem = (key) => {
+    setClosureChecklist((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, checked: !item.checked } : item))
     );
-    setChecklistOpen(false);
-    onRefresh && onRefresh();
+  };
+
+  const handleInitiateClosure = async () => {
+    if (!currentProject?.id || closureSubmitting) return;
+    setClosureSubmitting(true);
+    try {
+      await closeProject(currentProject.id, {
+        checklist: closureChecklist,
+        releaseAllocations: true,
+      });
+      showNotification(
+        `Closure checklist confirmed for ${currentProject.name}. Project marked completed and active resources released.`,
+        'success'
+      );
+      setChecklistOpen(false);
+      onRefresh && onRefresh();
+    } catch (err) {
+      showNotification(err.message || 'Failed to close project', 'error');
+    } finally {
+      setClosureSubmitting(false);
+    }
   };
 
   const releaseColumns = [
@@ -430,16 +456,31 @@ export function ProjectClosureTab({
         </DialogTitle>
         <DialogContent dividers>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <FormControlLabel control={<Checkbox defaultChecked />} label="Verify all sprint deliverables & client handover notes" />
-            <FormControlLabel control={<Checkbox defaultChecked />} label="Confirm remaining timesheets approved before resource offboarding" />
-            <FormControlLabel control={<Checkbox />} label="Confirm next project placement for releasing resources (Bench prevention)" />
-            <FormControlLabel control={<Checkbox />} label="Notify Sales for contract renewal or final client sign-off" />
+            {closureChecklist.map((item) => (
+              <FormControlLabel
+                key={item.key}
+                control={
+                  <Checkbox
+                    checked={item.checked}
+                    onChange={() => handleToggleChecklistItem(item.key)}
+                  />
+                }
+                label={item.label}
+              />
+            ))}
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>
-          <Button onClick={() => setChecklistOpen(false)}>Cancel</Button>
-          <Button variant="contained" color="primary" onClick={handleInitiateClosure}>
-            Confirm Closure &amp; Notify Team
+          <Button onClick={() => setChecklistOpen(false)} disabled={closureSubmitting}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            color="primary"
+            onClick={handleInitiateClosure}
+            disabled={closureSubmitting}
+          >
+            {closureSubmitting ? 'Closing...' : 'Confirm Closure & Notify Team'}
           </Button>
         </DialogActions>
       </Dialog>

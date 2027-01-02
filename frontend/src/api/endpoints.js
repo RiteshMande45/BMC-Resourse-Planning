@@ -21,6 +21,9 @@ export const ENDPOINTS = {
     matchPreview: '/projects/match-preview',
     staffing: (id) => `/projects/${id}/staffing`,
     tasks: (id) => `/projects/${id}/tasks`,
+    signoff: (id) => `/projects/${id}/signoff`,
+    postpone: (id) => `/projects/${id}/postpone`,
+    close: (id) => `/projects/${id}/close`,
   },
 
   // Employees & Skills

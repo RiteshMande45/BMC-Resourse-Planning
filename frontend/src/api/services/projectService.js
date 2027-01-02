@@ -34,6 +34,12 @@ export function normalizeProject(raw) {
     skillRequirements: skillRequirements || (raw.technologies || []).map((t) => ({ name: t, category: 'primary', requiredLevel: 2 })),
     description: raw.description || '',
     documents: raw.documents || [],
+    clientSignOff: Boolean(raw.client_sign_off ?? raw.clientSignOff ?? false),
+    signedOffAt: raw.signed_off_at || raw.signedOffAt || null,
+    postponeReason: raw.postpone_reason || raw.postponeReason || null,
+    postponedAt: raw.postponed_at || raw.postponedAt || null,
+    closureChecklist: raw.closure_checklist || raw.closureChecklist || null,
+    closedAt: raw.closed_at || raw.closedAt || null,
   };
 }
 
@@ -120,6 +126,41 @@ export async function uploadDocument(projectId, fileData) {
   formData.append('type', fileData.type);
   const { data } = await axiosClient.post(ENDPOINTS.projects.documents(projectId), formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return data;
+}
+
+export async function closeProject(projectId, closureData = {}) {
+  const { checklist = [], releaseAllocations = true } = closureData;
+  if (USE_MOCK) {
+    const closedAt = new Date().toISOString();
+    const idx = inMemoryProjects.findIndex((p) => p.id === projectId);
+    if (idx !== -1) {
+      inMemoryProjects[idx] = {
+        ...inMemoryProjects[idx],
+        status: 'completed',
+        closureChecklist: checklist,
+        closedAt,
+      };
+    }
+    if (releaseAllocations) {
+      for (const alloc of MOCK_ALLOCATIONS) {
+        if ((alloc.projectId || alloc.project_id) === projectId) {
+          alloc.status = 'RELEASED';
+        }
+      }
+    }
+    return mockDelay({
+      success: true,
+      projectId,
+      status: 'completed',
+      checklist,
+      closedAt,
+    }, 300);
+  }
+  const { data } = await axiosClient.post(ENDPOINTS.projects.close(projectId), {
+    checklist,
+    releaseAllocations,
   });
   return data;
 }
